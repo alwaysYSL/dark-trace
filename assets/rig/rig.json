@@ -1,0 +1,320 @@
+{
+ "pxPerUnit": 4.0,
+ "characters": {
+  "P": {
+   "parts": {
+    "torso": {
+     "key": "rig_P_torso",
+     "origin": [
+      0.6414,
+      0.4825
+     ],
+     "size": [
+      31.82,
+      41.11
+     ],
+     "pos": [
+      0,
+      0
+     ]
+    },
+    "head": {
+     "key": "rig_P_head",
+     "origin": [
+      0.4844,
+      0.506
+     ],
+     "size": [
+      24.67,
+      20.9
+     ],
+     "pos": [
+      8.4,
+      -0.43
+     ]
+    }
+   },
+   "arms": {
+    "L": {
+     "upper": {
+      "key": "rig_P_arm_upper_L",
+      "origin": [
+       0.4784,
+       0.7054
+      ],
+      "size": [
+       13.47,
+       16.54
+      ]
+     },
+     "lower": {
+      "key": "rig_P_arm_lower_L",
+      "origin": [
+       0.4439,
+       0.7656
+      ],
+      "size": [
+       12.22,
+       24.95
+      ]
+     },
+     "shoulder": [
+      -0.12,
+      -17.23
+     ],
+     "elbow": [
+      -0.07,
+      -24.06
+     ],
+     "hand": [
+      1.08,
+      -32.54
+     ],
+     "upperAngle": -1.5639,
+     "lowerAngle": -1.4354,
+     "upperLen": 6.83,
+     "lowerLen": 8.56
+    },
+    "R": {
+     "upper": {
+      "key": "rig_P_arm_upper_R",
+      "origin": [
+       0.4949,
+       0.2749
+      ],
+      "size": [
+       14.08,
+       18.4
+      ]
+     },
+     "lower": {
+      "key": "rig_P_arm_lower_R",
+      "origin": [
+       0.4169,
+       0.257
+      ],
+      "size": [
+       12.31,
+       24.3
+      ]
+     },
+     "shoulder": [
+      0.12,
+      17.23
+     ],
+     "elbow": [
+      -0.5,
+      25.52
+     ],
+     "hand": [
+      0.63,
+      32.47
+     ],
+     "upperAngle": 1.6462,
+     "lowerAngle": 1.4089,
+     "upperLen": 8.32,
+     "lowerLen": 7.03
+    }
+   },
+   "boot": {
+    "key": "rig_P_boot",
+    "origin": [
+     0.0013,
+     0.5347
+    ],
+    "size": [
+     9.03,
+     4.2
+    ],
+    "length": 9.0
+   },
+   "trousers": {
+    "key": "rig_P_trousers",
+    "origin": [
+     0.0,
+     0.4906
+    ],
+    "size": [
+     21.04,
+     8.24
+    ],
+    "length": 21.0
+   }
+  },
+  "G": {
+   "parts": {
+    "torso": {
+     "key": "rig_G_torso",
+     "origin": [
+      0.5488,
+      0.495
+     ],
+     "size": [
+      21.7,
+      40.49
+     ],
+     "pos": [
+      0,
+      0
+     ]
+    },
+    "head": {
+     "key": "rig_G_head",
+     "origin": [
+      0.4828,
+      0.5053
+     ],
+     "size": [
+      24.23,
+      19.82
+     ],
+     "pos": [
+      8.21,
+      -0.67
+     ]
+    }
+   },
+   "arms": {
+    "L": {
+     "upper": {
+      "key": "rig_G_arm_upper_L",
+      "origin": [
+       0.4888,
+       0.7252
+      ],
+      "size": [
+       15.55,
+       19.56
+      ]
+     },
+     "lower": {
+      "key": "rig_G_arm_lower_L",
+      "origin": [
+       0.4083,
+       0.7533
+      ],
+      "size": [
+       11.81,
+       25.3
+      ]
+     },
+     "shoulder": [
+      0.37,
+      -13.84
+     ],
+     "elbow": [
+      -1.07,
+      -22.72
+     ],
+     "hand": [
+      0.12,
+      -30.74
+     ],
+     "upperAngle": -1.7318,
+     "lowerAngle": -1.4236,
+     "upperLen": 9.0,
+     "lowerLen": 8.1
+    },
+    "R": {
+     "upper": {
+      "key": "rig_G_arm_upper_R",
+      "origin": [
+       0.4999,
+       0.2507
+      ],
+      "size": [
+       13.19,
+       19.65
+      ]
+     },
+     "lower": {
+      "key": "rig_G_arm_lower_R",
+      "origin": [
+       0.4242,
+       0.242
+      ],
+      "size": [
+       11.85,
+       23.48
+      ]
+     },
+     "shoulder": [
+      -0.37,
+      13.84
+     ],
+     "elbow": [
+      -0.96,
+      23.59
+     ],
+     "hand": [
+      0.26,
+      31.3
+     ],
+     "upperAngle": 1.6307,
+     "lowerAngle": 1.415,
+     "upperLen": 9.77,
+     "lowerLen": 7.81
+    }
+   },
+   "boot": {
+    "key": "rig_G_boot",
+    "origin": [
+     0.0002,
+     0.5271
+    ],
+    "size": [
+     9.02,
+     4.44
+    ],
+    "length": 9.0
+   },
+   "trousers": {
+    "key": "rig_G_trousers",
+    "origin": [
+     0.0,
+     0.4929
+    ],
+    "size": [
+     21.05,
+     7.26
+    ],
+    "length": 21.0
+   }
+  }
+ },
+ "items": {
+  "I1_flashlight": {
+   "key": "rig_I1_flashlight",
+   "origin": [
+    0.2998,
+    0.4988
+   ],
+   "size": [
+    16.01,
+    4.28
+   ]
+  },
+  "I2_tin_can": {
+   "key": "rig_I2_tin_can",
+   "origin": [
+    0.2998,
+    0.4994
+   ],
+   "size": [
+    10.01,
+    5.81
+   ]
+  },
+  "I3_radio": {
+   "key": "rig_I3_radio",
+   "origin": [
+    0.2998,
+    0.499
+   ],
+   "size": [
+    12.01,
+    3.96
+   ]
+  }
+ }
+}
