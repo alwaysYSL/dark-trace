@@ -1,0 +1,32 @@
+{
+  "name": "dark-trace",
+  "version": "1.0.0",
+  "description": "DARK TRACE — tactical stealth survival prototype",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/alwaysYSL/dark-trace.git"
+  },
+  "license": "ISC",
+  "type": "module",
+  "bugs": {
+    "url": "https://github.com/alwaysYSL/dark-trace/issues"
+  },
+  "homepage": "https://github.com/alwaysYSL/dark-trace#readme",
+  "dependencies": {
+    "phaser": "^4.3.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  },
+  "private": true
+}

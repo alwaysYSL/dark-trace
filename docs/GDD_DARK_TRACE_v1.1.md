@@ -604,6 +604,16 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
 - Senter + radius dekat.
 - Satu penjaga dengan AI patroli dan vision cone.
 
+**Status Phase 1 (prototipe di `src/`, bisa dimainkan di browser):**
+- ✔ Gerak dengan floating joystick (separuh kiri layar) dan keyboard. Tabrakan dengan dinding dan furnitur.
+- ✔ Kamera top-down follow. Zoom mengunci **luas** area pandang (sama dengan mockup v3 pada layar 16:9), bukan lebarnya, supaya ponsel 20:9 tidak kehilangan terlalu banyak tinggi pandangan.
+- ✔ Apartemen 10 ruangan dengan aset AI.
+- ✔ Fog of war 3 zona (Visible / Explored / Unknown).
+- ✔ Senter (tombol SENTER / F) + radius dekat. Tanpa senter, pemain hanya melihat radius dekat.
+- ✔ Satu penjaga dengan rute patroli, berhenti dan melihat sekeliling di dua titik. Vision cone hanya tampil saat penjaga terkena cahaya.
+- ✔ Deteksi visual sederhana: jika pemain masuk vision cone dan tidak terhalang dinding, muncul tanda "TERLIHAT!". Belum ada reaksi penjaga (Phase 2).
+- ✔ Tambahan dari Bagian 3.5: jejak kaki penjaga muncul saat penjaga tidak terlihat tapi berada dalam jangkauan dengar (6 C). Untuk sementara jarak dihitung garis lurus. Jarak berdasarkan jalur menyusul bersama sound detection di Phase 2.
+
 **Phase 2 — Stealth Mechanics**
 - Meter deteksi visual.
 - Sound detection.
