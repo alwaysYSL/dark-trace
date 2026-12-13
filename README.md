@@ -20,6 +20,7 @@ Game mobile top-down tactical stealth survival. Single player, landscape, TypeSc
 | `src/` | Kode game (Phaser 4). `level.ts` = layout apartemen, `visibility.ts` = raycast dan fog of war, `scenes/` = game dan HUD |
 | `docs/GDD_DARK_TRACE_v1.1.md` | Game Design Document |
 | `docs/ASSET_PROMPTS_v1.md` | Prompt Nano Banana 3 untuk semua aset gambar |
+| `docs/ASSET_PROMPTS_RIG_v1.md` | Prompt untuk rig karakter: pose netral, layer decomposition, kaki, barang yang dipegang |
 | `docs/mockups/` | Mockup visual (v1, v2, v3) dan contact sheet aset |
 | `docs/playtest/` | Screenshot dari playtest otomatis |
 | `assets/raw/` | Gambar asli dari Google Flow (2048×2048), tidak ikut di-build |
