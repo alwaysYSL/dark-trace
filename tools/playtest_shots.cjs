@@ -85,6 +85,24 @@ function serveDist() {
   console.log('walk into guard:', JSON.stringify(blocked), blocked.py - blocked.gy >= 41 ? 'OK (blocked)' : 'FAIL (passed through)');
   await page.screenshot({ path: path.join(outDir, '08_guard_blocks.png') });
 
+  // Walk cycle: freeze the scene and render the player and guard at 8 points of the gait
+  await place({ x: 470, y: 300, face: 0 }, { x: 470, y: 230, face: 0, target: 1, wait: 30 });
+  await page.waitForTimeout(400);
+  for (let i = 0; i < 8; i++) {
+    const box = await page.evaluate((i) => {
+      const s = window.game.scene.getScene('Game'), cam = s.cameras.main;
+      s.scene.pause();
+      for (const c of [s.player, s.guard]) Object.assign(c.gait, { phase: (i / 8) * Math.PI * 2, amp: 1 });
+      s.guard.alpha = 1;
+      s.updateCharacters();
+      const dpr = window.game.scale.width / window.innerWidth;
+      return { x: (s.player.x - cam.worldView.x) * cam.zoom / dpr, y: (s.player.y - cam.worldView.y) * cam.zoom / dpr };
+    }, i);
+    await page.waitForTimeout(150);
+    await page.screenshot({ path: path.join(outDir, `_walk_${i}.png`), clip: { x: box.x - 70, y: box.y - 140, width: 140, height: 210 } });
+  }
+  await page.evaluate(() => window.game.scene.getScene('Game').scene.resume());
+
   const state = await page.evaluate(() => {
     const s = window.game.scene.getScene('Game');
     return { player: { x: Math.round(s.player.x), y: Math.round(s.player.y) }, guard: { x: Math.round(s.guard.x), y: Math.round(s.guard.y) }, fps: Math.round(window.game.loop.actualFps), seen: window.__controls.seen };

@@ -1,6 +1,7 @@
 import * as Phaser from 'phaser';
 import { assetUrls } from '../assets';
 import { controls } from '../controls';
+import { advanceGait, bodyPose, drawFeet, footPosition, newGait } from '../gait';
 import { bounds, floorTile, patrol, playerStart, props, rooms, walls, type Rect } from '../level';
 import {
   angleDiff, circlePolygon, conePolygon, hasLineOfSight, pointInPolygon, segmentsFromRects, type Seg,
@@ -13,6 +14,7 @@ const PLAYER_RADIUS = 20;
 const GUARD_RADIUS = 22;
 const WALK_SPEED = 200;               // units/s (~3.1 C/s)
 const TURN_SPEED = 12;                // rad/s
+const ACCEL_TAU = 0.05;               // s: start/stop take ~0.15 s instead of being instant
 const PEEK_DISTANCE = 140;            // camera shift while looking around (~2.2 C)
 const LIGHT_NEAR = 55;
 const NEAR_BRIGHTNESS = 0.72;         // near radius is dimmer than the flashlight beam
@@ -23,7 +25,6 @@ const GUARD_VIEW_HALF = 0.5;
 const GUARD_VIEW_RANGE = 200;
 const GUARD_VIEW_RANGE_LIT = 240;     // player is easier to see with the flashlight on
 const HEARING_RANGE = 384;            // 6 C: footprints of unseen guards
-const STEP_INTERVAL = 0.38;
 const FOOTPRINT_LIFE = 3.2;
 const FOG_SCALE = 0.5;
 const EXPLORED_REVEAL = 0.5;          // how much an explored area is uncovered (0..1)
@@ -35,8 +36,11 @@ type Footprint = { x: number; y: number; dir: number; age: number };
 export class GameScene extends Phaser.Scene {
   private segs: Seg[] = [];
   private blockers: Rect[] = [];
-  private player = { ...playerStart, sprite: null as unknown as Phaser.GameObjects.Image, shadow: null as unknown as Phaser.GameObjects.Image };
-  private guard = { x: patrol[0].x, y: patrol[0].y, face: 0, target: 1, wait: 0, waitFace: 0, stepTimer: 0, stepSide: 1, alpha: 0 };
+  private player = { ...playerStart, vx: 0, vy: 0, gait: newGait(), sprite: null as unknown as Phaser.GameObjects.Image, shadow: null as unknown as Phaser.GameObjects.Image };
+  private guard = { x: patrol[0].x, y: patrol[0].y, face: 0, target: 1, wait: 0, waitFace: 0, speed: 0, gait: newGait(), alpha: 0 };
+  private feetG!: Phaser.GameObjects.Graphics;
+  private guardFeetG!: Phaser.GameObjects.Graphics;
+  private baseScale = { player: 1, guard: 1 };
   private guardSprite!: Phaser.GameObjects.Image;
   private guardShadow!: Phaser.GameObjects.Image;
   private guardCone!: Phaser.GameObjects.Graphics;
@@ -101,6 +105,10 @@ export class GameScene extends Phaser.Scene {
     this.player.sprite = pc.img; this.player.shadow = pc.shadow;
     const gc = charImage('A2_guard', D.guard);
     this.guardSprite = gc.img; this.guardShadow = gc.shadow;
+    this.baseScale = { player: pc.img.scaleX, guard: gc.img.scaleX };
+    // feet sit between the drop shadow and the body
+    this.feetG = this.add.graphics().setDepth(D.player - 0.5);
+    this.guardFeetG = this.add.graphics().setDepth(D.guard - 0.5);
     this.guardCone = this.add.graphics().setDepth(D.guardCone);
     this.marker = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: 'bold', fontSize: '26px', color: '#c9a14a' })
       .setOrigin(0.5).setDepth(D.marker).setVisible(false);
@@ -188,11 +196,19 @@ export class GameScene extends Phaser.Scene {
     if (kx || ky) { const n = Math.hypot(kx, ky); mx = kx / n; my = ky / n; }
     const mag = Math.min(1, Math.hypot(mx, my));
     const p = this.player;
-    if (mag > 0.05) {
-      p.x += mx * WALK_SPEED * dt;
-      p.y += my * WALK_SPEED * dt;
+    // velocity eases toward the joystick target, so starts and stops aren't instant
+    const ease = 1 - Math.exp(-dt / ACCEL_TAU);
+    p.vx += (mx * WALK_SPEED - p.vx) * ease;
+    p.vy += (my * WALK_SPEED - p.vy) * ease;
+    if (Math.hypot(p.vx, p.vy) < 2 && mag < 0.05) { p.vx = 0; p.vy = 0; }
+    const x0 = p.x, y0 = p.y;
+    if (p.vx || p.vy) {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
       for (let i = 0; i < 2; i++) this.resolveCollisions(p, PLAYER_RADIUS);
     }
+    const moved = Math.hypot(p.x - x0, p.y - y0);
+    advanceGait(p.gait, moved, dt, moved / dt / WALK_SPEED);
 
     // facing: the look drag (right side) wins over the walking direction
     const lookMag = Math.hypot(controls.lookX, controls.lookY);
@@ -241,26 +257,28 @@ export class GameScene extends Phaser.Scene {
     const g = this.guard;
     if (g.wait > 0) {
       g.wait -= dt;
+      advanceGait(g.gait, 0, dt, 0);
       g.face = g.waitFace + Math.sin((1.6 - g.wait) * 2.2) * 0.8;   // look around
       return;
     }
     const wp = patrol[g.target];
     const dx = wp.x - g.x, dy = wp.y - g.y, dist = Math.hypot(dx, dy);
-    const step = GUARD_SPEED * dt;
+    // ease in after a stop, and slow down before a waypoint where the guard will wait
+    const want = wp.wait ? GUARD_SPEED * Phaser.Math.Clamp(dist / 40, 0.25, 1) : GUARD_SPEED;
+    g.speed += (want - g.speed) * (1 - Math.exp(-dt / 0.12));
+    const step = g.speed * dt;
     if (dist <= step) {
       g.x = wp.x; g.y = wp.y;
       g.target = (g.target + 1) % patrol.length;
-      if (wp.wait) { g.wait = wp.wait; g.waitFace = g.face; }
+      if (wp.wait) { g.wait = wp.wait; g.waitFace = g.face; g.speed = 0; }
       return;
     }
     g.x += (dx / dist) * step; g.y += (dy / dist) * step;
     g.face += Phaser.Math.Clamp(angleDiff(Math.atan2(dy, dx), g.face), -6 * dt, 6 * dt);
-    g.stepTimer -= dt;
-    if (g.stepTimer <= 0) {
-      g.stepTimer = STEP_INTERVAL;
-      g.stepSide = -g.stepSide;
-      const dir = Math.atan2(dy, dx);
-      this.footprints.push({ x: g.x - Math.sin(dir) * 7 * g.stepSide, y: g.y + Math.cos(dir) * 7 * g.stepSide, dir, age: 0 });
+    const planted = advanceGait(g.gait, step, dt, g.speed / GUARD_SPEED);
+    if (planted) {
+      const f = footPosition(g.gait, g.x, g.y, g.face, planted);
+      this.footprints.push({ x: f.x, y: f.y, dir: g.face, age: 0 });
     }
   }
 
@@ -338,10 +356,18 @@ export class GameScene extends Phaser.Scene {
 
   private updateCharacters() {
     const p = this.player, g = this.guard;
-    p.sprite.setPosition(p.x, p.y).setRotation(p.face);
-    p.shadow.setPosition(p.x + 3, p.y + 4).setRotation(p.face);
-    this.guardSprite.setPosition(g.x, g.y).setRotation(g.face).setAlpha(g.alpha);
-    this.guardShadow.setPosition(g.x + 3, g.y + 4).setRotation(g.face).setAlpha(0.35 * g.alpha);
+    const pose = (img: Phaser.GameObjects.Image, shadow: Phaser.GameObjects.Image, c: { x: number; y: number; face: number; gait: typeof p.gait }, base: number) => {
+      const b = bodyPose(c.gait), r = c.face + b.rot;
+      const x = c.x - Math.sin(c.face) * b.side, y = c.y + Math.cos(c.face) * b.side;
+      img.setPosition(x, y).setRotation(r).setScale(base * b.scale);
+      shadow.setPosition(x + 3, y + 4).setRotation(r).setScale(base * b.scale);
+    };
+    pose(p.sprite, p.shadow, p, this.baseScale.player);
+    pose(this.guardSprite, this.guardShadow, g, this.baseScale.guard);
+    this.guardSprite.setAlpha(g.alpha);
+    this.guardShadow.setAlpha(0.35 * g.alpha);
+    this.feetG.clear(); drawFeet(this.feetG, p.gait, p.x, p.y, p.face, 0x2e2821, 1);
+    this.guardFeetG.clear(); drawFeet(this.guardFeetG, g.gait, g.x, g.y, g.face, 0x222733, g.alpha);
     const showMarker = g.alpha > 0.3 && (controls.seen || g.wait > 0);
     this.marker.setVisible(showMarker).setPosition(g.x, g.y - 40)
       .setText(controls.seen ? '!' : '?').setColor(controls.seen ? '#d04a3f' : '#c9a14a').setAlpha(g.alpha);
