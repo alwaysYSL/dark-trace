@@ -227,16 +227,19 @@ Orientasi landscape, dua jempol.
 
 | Aksi | Kontrol |
 |---|---|
-| Gerak | Floating joystick di separuh kiri layar (muncul di titik sentuh pertama) |
+| Gerak | **Fixed joystick** di kiri bawah (diubah dari floating setelah playtest Phase 1). Sentuhan dihitung kalau dimulai di dekat ring (1,6× radius) atau di zona kiri bawah, dan arahnya selalu diukur dari pusat ring |
+| Melihat sekitar | **Geser di separuh kanan layar** (di luar tombol). Karakter menghadap ke arah geseran, jadi senter ikut berputar, dan kamera bergeser hingga ±2,2 C ke arah itu untuk mengintip. Lepas jari: arah hadap kembali mengikuti gerak dan kamera kembali ke karakter. Bisa dipakai sambil berjalan |
 | Sprint | Dorong joystick melewati ring luar. Tidak perlu tombol |
 | Crouch | Tombol toggle |
 | Interact | Tombol terbesar, kontekstual (Open Door / Hide / Loot / Use). Aksi panjang seperti lockpick memakai *hold* |
 | Throw | Tekan lalu seret dari tombol untuk membidik (garis lintasan tampil), lepas untuk melempar, seret kembali ke tombol untuk batal |
 | Flashlight | Tombol toggle kecil |
 | Inventory | Quick slot di sisi kanan, ketuk untuk memakai |
-| Arah hadap | Mengikuti arah gerak. Saat diam, tetap ke arah terakhir |
+| Arah hadap | Mengikuti geseran "melihat sekitar" kalau sedang dipakai. Kalau tidak, mengikuti arah gerak. Saat diam, tetap ke arah terakhir |
 
-Tidak memakai twin-stick seperti Bullet Echo, karena tanpa combat, stick kanan untuk membidik tidak dibutuhkan. Opsi mengarahkan senter terpisah dari arah jalan akan dievaluasi setelah playtest.
+Tidak memakai stick kanan untuk membidik seperti Bullet Echo, karena tidak ada combat. Fungsi sisi kanan layar adalah melihat sekitar: memutar senter dan mengintip dengan kamera, tanpa harus berjalan ke arah itu.
+
+Catatan untuk Phase 2: pertimbangkan penalti kecil (misalnya kecepatan 80%) saat berjalan berlawanan arah hadap, supaya mengintip sambil mundur tetap ada risikonya.
 
 ---
 
@@ -493,7 +496,9 @@ Karakter dibuka dengan progression reward. Perbedaan karakter harus terasa sebag
 | Health dan stamina | Kiri atas |
 | Objektif misi | Tengah atas |
 | Battery dan status senter | Kanan atas |
-| Floating joystick | Separuh kiri layar |
+| Fixed joystick | Kiri bawah |
+| Area "melihat sekitar" | Separuh kanan layar, di luar tombol |
+| Indikator arah ancaman | Panah merah di samping karakter, menunjuk ke penjaga yang sedang melihat pemain |
 | Action buttons | Kanan bawah |
 | Inventory quick slots | Sisi kanan |
 | Interaction prompt | Dekat karakter |
@@ -605,13 +610,14 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
 - Satu penjaga dengan AI patroli dan vision cone.
 
 **Status Phase 1 (prototipe di `src/`, bisa dimainkan di browser):**
-- ✔ Gerak dengan floating joystick (separuh kiri layar) dan keyboard. Tabrakan dengan dinding dan furnitur.
+- ✔ Gerak dengan fixed joystick dan keyboard. Pemain tertahan oleh dinding, furnitur, dan penjaga.
+- ✔ Melihat sekitar dengan geseran di separuh kanan layar (atau drag mouse): senter berputar dan kamera mengintip.
 - ✔ Kamera top-down follow. Zoom mengunci **luas** area pandang (sama dengan mockup v3 pada layar 16:9), bukan lebarnya, supaya ponsel 20:9 tidak kehilangan terlalu banyak tinggi pandangan.
 - ✔ Apartemen 10 ruangan dengan aset AI.
 - ✔ Fog of war 3 zona (Visible / Explored / Unknown).
-- ✔ Senter (tombol SENTER / F) + radius dekat. Tanpa senter, pemain hanya melihat radius dekat.
+- ✔ Senter (tombol SENTER / F) + radius dekat. Tanpa senter, pemain hanya melihat radius dekat. Radius dekat dibuat lebih redup (±72%) dari sorotan senter, dan sorotan senter diberi warna hangat yang lebih kuat, supaya area yang disorot terbaca jelas. Area explored dibuat lebih gelap (50%) untuk kontras.
 - ✔ Satu penjaga dengan rute patroli, berhenti dan melihat sekeliling di dua titik. Vision cone hanya tampil saat penjaga terkena cahaya.
-- ✔ Deteksi visual sederhana: jika pemain masuk vision cone dan tidak terhalang dinding, muncul tanda "TERLIHAT!". Belum ada reaksi penjaga (Phase 2).
+- ✔ Deteksi visual sederhana: jika pemain masuk vision cone dan tidak terhalang dinding, muncul tanda "TERLIHAT!" dan panah merah di samping karakter yang menunjuk ke penjaga. Belum ada reaksi penjaga (Phase 2).
 - ✔ Tambahan dari Bagian 3.5: jejak kaki penjaga muncul saat penjaga tidak terlihat tapi berada dalam jangkauan dengar (6 C). Untuk sementara jarak dihitung garis lurus. Jarak berdasarkan jalur menyusul bersama sound detection di Phase 2.
 
 **Phase 2 — Stealth Mechanics**

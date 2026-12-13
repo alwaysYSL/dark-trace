@@ -34,25 +34,18 @@ export function castRay(segs: Seg[], ox: number, oy: number, angle: number, max:
 
 const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
-/**
- * Visible area: a circle of radius `nearR` around the origin, plus a cone of half-angle `half`
- * and radius `coneR` toward `face`. Returns a flat [x0, y0, x1, y1, ...] polygon.
- */
-export function visibilityPolygon(
-  segs: Seg[], ox: number, oy: number, face: number,
-  half: number, coneR: number, nearR: number, rays = 720,
-): number[] {
-  const local = nearbySegments(segs, ox, oy, Math.max(coneR, nearR));
+/** Circle of radius r around the origin, clipped by walls. Flat polygon. */
+export function circlePolygon(segs: Seg[], ox: number, oy: number, r: number, rays = 96): number[] {
+  const local = nearbySegments(segs, ox, oy, r);
   const pts: number[] = [];
   for (let i = 0; i < rays; i++) {
-    const a = (i / rays) * Math.PI * 2;
-    const r = castRay(local, ox, oy, a, Math.abs(angleDiff(a, face)) < half ? coneR : nearR);
-    pts.push(ox + Math.cos(a) * r, oy + Math.sin(a) * r);
+    const a = (i / rays) * Math.PI * 2, d = castRay(local, ox, oy, a, r);
+    pts.push(ox + Math.cos(a) * d, oy + Math.sin(a) * d);
   }
   return pts;
 }
 
-/** Cone polygon (origin first), for drawing a guard's view. */
+/** Cone polygon (origin first), clipped by walls. */
 export function conePolygon(segs: Seg[], ox: number, oy: number, face: number, half: number, r: number, rays = 48): number[] {
   const local = nearbySegments(segs, ox, oy, r);
   const pts = [ox, oy];
