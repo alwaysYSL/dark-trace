@@ -1,22 +1,42 @@
 # DARK TRACE
 
-Game mobile top-down tactical stealth survival. Single player, landscape, dibuat dengan TypeScript + Phaser 4 (rencana).
+Game mobile top-down tactical stealth survival. Single player, landscape, TypeScript + Phaser 4.
+
+**Main di browser:** https://alwaysysl.github.io/dark-trace/ (diperbarui otomatis setiap ada push ke `main`).
+
+## Kontrol prototipe (Phase 1)
+
+| Aksi | Ponsel | Keyboard |
+|---|---|---|
+| Gerak | Sentuh dan geser di separuh kiri layar (floating joystick) | WASD / panah |
+| Senter on/off | Tombol SENTER | F |
+| Fullscreen + kunci landscape (Android) | Tombol ⛶ kanan atas | – |
 
 ## Isi repo
 
 | Path | Isi |
 |---|---|
+| `src/` | Kode game (Phaser 4). `level.ts` = layout apartemen, `visibility.ts` = raycast dan fog of war, `scenes/` = game dan HUD |
 | `docs/GDD_DARK_TRACE_v1.1.md` | Game Design Document |
 | `docs/ASSET_PROMPTS_v1.md` | Prompt Nano Banana 3 untuk semua aset gambar |
-| `docs/mockups/` | Mockup visual (v1, v2 kode, v2 AI) dan contact sheet aset |
-| `assets/raw/` | Gambar asli dari Google Flow (2048×2048) |
-| `assets/sprites/` | Sprite siap pakai: margin dipotong, sisi terpanjang 512 px |
-| `assets/textures/` | Tekstur lantai siap pakai, 1024×1024 |
+| `docs/mockups/` | Mockup visual (v1, v2, v3) dan contact sheet aset |
+| `docs/playtest/` | Screenshot dari playtest otomatis |
+| `assets/raw/` | Gambar asli dari Google Flow (2048×2048), tidak ikut di-build |
+| `assets/sprites/`, `assets/textures/` | Aset siap pakai yang dimuat game |
 | `tools/process_assets.py` | Memproses `assets/raw/` → `assets/sprites/` + `assets/textures/` (butuh Pillow) |
-| `tools/render_mockup.js` | Merender `docs/mockups/mockup_<versi>.html` ke PNG, contoh `node tools/render_mockup.js v3` (butuh Playwright) |
+| `tools/render_mockup.js` | Merender mockup HTML ke PNG, contoh `node tools/render_mockup.js v3` (butuh Playwright) |
+| `tools/playtest_shots.cjs` | Playtest otomatis: memainkan rute singkat dari `dist/` dan menyimpan screenshot (butuh Playwright) |
+
+## Menjalankan secara lokal
+
+```
+npm install
+npm run dev      # server pengembangan
+npm run build    # typecheck + build ke dist/
+```
 
 ## Menambah atau mengganti aset
 
 1. Simpan gambar di `assets/raw/` dengan nama dari `docs/ASSET_PROMPTS_v1.md` (misalnya `B1_sofa_3seat.png`).
 2. Jalankan `python tools/process_assets.py`.
-3. Jalankan `node tools/render_mockup.js v3` untuk melihat hasilnya di mockup.
+3. Jalankan `npm run build`.
