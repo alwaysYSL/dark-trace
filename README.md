@@ -13,10 +13,10 @@ Game mobile top-down tactical stealth survival. Single player, landscape, dibuat
 | `assets/sprites/` | Sprite siap pakai: margin dipotong, sisi terpanjang 512 px |
 | `assets/textures/` | Tekstur lantai siap pakai, 1024×1024 |
 | `tools/process_assets.py` | Memproses `assets/raw/` → `assets/sprites/` + `assets/textures/` (butuh Pillow) |
-| `tools/render_mockup.js` | Merender `docs/mockups/mockup_v2.html` ke PNG (butuh Playwright) |
+| `tools/render_mockup.js` | Merender `docs/mockups/mockup_<versi>.html` ke PNG, contoh `node tools/render_mockup.js v3` (butuh Playwright) |
 
 ## Menambah atau mengganti aset
 
 1. Simpan gambar di `assets/raw/` dengan nama dari `docs/ASSET_PROMPTS_v1.md` (misalnya `B1_sofa_3seat.png`).
 2. Jalankan `python tools/process_assets.py`.
-3. Jalankan `node tools/render_mockup.js` untuk melihat hasilnya di mockup.
+3. Jalankan `node tools/render_mockup.js v3` untuk melihat hasilnya di mockup.

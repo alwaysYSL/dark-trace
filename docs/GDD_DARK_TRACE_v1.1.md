@@ -94,7 +94,22 @@ Ini salah satu elemen terpenting karena menjadi identitas visual game.
 - Kamera **tidak** berputar mengikuti arah karakter. Utara selalu di atas, sehingga pemain bisa mengingat layout.
 - Karakter berada di sekitar tengah layar, dengan *look-ahead* kecil (±1–1,5 m) ke arah gerak.
 - Lebar horizontal area pandang dikunci, sehingga ponsel 20:9 dan tablet 4:3 melihat area yang kurang lebih sama.
-- **Jarak kamera (dari review mockup v1):** mockup v1 terlalu jauh, sehingga terlalu banyak area yang terlihat. Nilai awal sekarang: lebar area pandang sekitar **8,8 m** (sekitar 5 m vertikal pada layar 16:9), dengan karakter selebar ±0,55 m. Di mockup v2 ini setara dengan zoom 1,45× dibanding v1. Nilai final ditentukan saat playtest di ponsel.
+- **Skala kamera dan ruangan (dari review mockup v1 dan v2, disamakan dengan referensi Bullet Echo):** semua ukuran memakai satuan **C = lebar karakter** (termasuk lengan). Skalanya sengaja tidak realistis: karakter dibuat relatif besar, ruangan relatif kecil.
+
+| Elemen | Ukuran | Di mockup v3 |
+|---|---|---|
+| Karakter di layar | ±8% lebar layar | 64 unit → ±100 px pada layar 1280 px |
+| Lebar area pandang | ±12,5 C | 800 unit |
+| Tinggi area pandang (16:9) | ±7 C | 450 unit |
+| Koridor | ±2 C | 120 unit |
+| Ruangan kecil–sedang | 5–6 C | 320–360 unit |
+| Pintu | ±1,3 C | 80 unit |
+| Tebal dinding | ±0,35 C | 22 unit |
+| Radius cahaya dekat | ±0,85 C dari pusat karakter | 55 unit |
+| Kerucut senter | sudut ±15°, jangkauan ±6 C | 0,26 rad, 380 unit |
+| Furnitur | sofa 3 dudukan ±2,7 C, kasur ±2,2 × 2,8 C | – |
+
+Nilai final ditentukan saat playtest di ponsel.
 - Zoom dinamis (misalnya sedikit zoom out saat Pursuit) masuk ke polish, bukan sistem inti.
 
 Catatan: pada kamera 90° datar, dinding tidak punya tinggi visual dan tidak menutupi karakter. Fitur "objek menjadi transparan saat menghalangi karakter" dari v1.0 **tidak diperlukan lagi**.
@@ -110,8 +125,8 @@ Ada tiga zona visual:
 | **Unknown** | Area yang belum ditemukan | Hitam |
 
 Area Visible terbentuk dari dua sumber:
-- **Radius dekat**: lingkaran kecil di sekitar karakter (sekitar 2–3 m), selalu aktif, bahkan dalam gelap.
-- **Kerucut senter**: jangkauan lebih jauh ke arah hadap karakter.
+- **Radius dekat**: lingkaran tipis di sekitar karakter (±0,85 C dari pusat karakter, lihat tabel skala di Bagian 3.1), selalu aktif, bahkan dalam gelap.
+- **Kerucut senter**: sempit (±15°) dan panjang (±6 C) ke arah hadap karakter.
 
 Kedua sumber terhalang dinding (dihitung dengan *visibility polygon*, lihat Bagian 15).
 
@@ -153,6 +168,7 @@ Referensi visual (folder `docs/mockups/`):
 - `mockup_v1.png`: mockup pertama, semua grafis dari kode, kamera jauh.
 - `mockup_v2_code.png`: kamera lebih dekat, grafis dari kode.
 - `mockup_v2_ai.png`: kamera lebih dekat, furnitur, karakter, dan lantai dari gambar AI (Nano Banana 3). Cahaya, fog of war, jejak, dinding, dan HUD tetap dari kode.
+- `mockup_v3_ai.png`: **referensi saat ini.** Skala disamakan dengan Bullet Echo (tabel di Bagian 3.1): ruangan lebih kecil, karakter lebih besar, cahaya di sekitar karakter tipis, dan kerucut senter sempit tapi panjang.
 
 Catatan: yang ditiru adalah *gaya* umum (sudut kamera, kontras, cara menampilkan visibilitas). Aset, ikon, logo, dan karakter Bullet Echo tidak boleh disalin.
 
