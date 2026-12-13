@@ -23,25 +23,27 @@ const server = http.createServer((req, res) => {
   await page.waitForFunction(() => window.game && window.game.scene.isActive('UI'), null, { timeout: 30000 });
   await page.waitForTimeout(800);
   const out = path.resolve(__dirname, '../docs/playtest');
-  const rows = [['player', true], ['player', false], ['guard', true]];
+  const big = process.argv[2] === 'big';
+  if (big) await page.evaluate(() => { window.__ZM = 3.6; });
+  const rows = big ? [['player', true], ['player', false]] : [['player', true], ['player', false], ['guard', true]];
   let n = 0;
   for (const [who, up] of rows) {
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < (big ? 2 : 8); i++) {
       await page.evaluate(([who, up, i]) => {
         const s = window.game.scene.getScene('Game');
         s.scene.pause();
         window.game.scene.getScene('UI').scene.setVisible(false);
         s.fog.setVisible(false); s.warm.setVisible(false); s.guardCone.setVisible(false); s.marker.setVisible(false); s.alertArrow.setVisible(false); s.traceG.setVisible(false);
-        const ph = (i / 8) * Math.PI * 2;
+        const ph = window.__ZM === 3.6 ? (i ? Math.PI / 2 : 0) : (i / 8) * Math.PI * 2;
         const gait = { phase: ph, amp: 1, step: 0 };
         // place both on an empty floor spot, facing right
         s.playerRig.update(470, 300, 0, { gait: who === 'player' ? gait : { phase: 0, amp: 0, step: 0 }, flashlightUp: up });
         s.guardRig.update(470, 420, 0, { gait: who === 'guard' ? gait : { phase: 0, amp: 0, step: 0 }, flashlightUp: true });
         s.guardRig.setAlpha(1);
-        const cam = s.cameras.main; cam.stopFollow(); window.__z = window.__z || cam.zoom; cam.setZoom(window.__z * 2.2); cam.centerOn(470, who === 'guard' ? 420 : 300);
+        const cam = s.cameras.main; cam.stopFollow(); window.__z = window.__z || cam.zoom; cam.setZoom(window.__z * (window.__ZM || 2.2)); cam.centerOn(470, who === 'guard' ? 420 : 300);
       }, [who, up, i]);
       await page.waitForTimeout(120);
-      await page.screenshot({ path: path.join(out, `_rig_${String(n++).padStart(2, '0')}.png`), clip: { x: 640 - 120, y: 360 - 110, width: 240, height: 220 } });
+      await page.screenshot({ path: path.join(out, `_rig_${String(n++).padStart(2, '0')}.png`), clip: big ? { x: 640 - 200, y: 360 - 190, width: 440, height: 380 } : { x: 640 - 120, y: 360 - 110, width: 240, height: 220 } });
     }
   }
   await browser.close(); server.close();
