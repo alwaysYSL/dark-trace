@@ -1,14 +1,14 @@
 import * as Phaser from 'phaser';
 import { assetUrls } from '../assets';
 import { controls } from '../controls';
-import { advanceGait, bodyPose, drawFeet, footPosition, newGait } from '../gait';
+import { advanceGait, footPosition, newGait } from '../gait';
+import { CharacterRig } from '../rig';
 import { bounds, floorTile, patrol, playerStart, props, rooms, walls, type Rect } from '../level';
 import {
   angleDiff, circlePolygon, conePolygon, hasLineOfSight, pointInPolygon, segmentsFromRects, type Seg,
 } from '../visibility';
 
 // ---- tuning (GDD 3.1 / 3.2 / 4.2; C = character width = 64 units) ----
-const CHAR_W = 64;
 const VIEW_AREA = 731 * 411;          // world area visible on screen (mockup v3, 16:9)
 const PLAYER_RADIUS = 20;
 const GUARD_RADIUS = 22;
@@ -36,13 +36,10 @@ type Footprint = { x: number; y: number; dir: number; age: number };
 export class GameScene extends Phaser.Scene {
   private segs: Seg[] = [];
   private blockers: Rect[] = [];
-  private player = { ...playerStart, vx: 0, vy: 0, gait: newGait(), sprite: null as unknown as Phaser.GameObjects.Image, shadow: null as unknown as Phaser.GameObjects.Image };
+  private player = { ...playerStart, vx: 0, vy: 0, gait: newGait() };
+  private playerRig!: CharacterRig;
+  private guardRig!: CharacterRig;
   private guard = { x: patrol[0].x, y: patrol[0].y, face: 0, target: 1, wait: 0, waitFace: 0, speed: 0, gait: newGait(), alpha: 0 };
-  private feetG!: Phaser.GameObjects.Graphics;
-  private guardFeetG!: Phaser.GameObjects.Graphics;
-  private baseScale = { player: 1, guard: 1 };
-  private guardSprite!: Phaser.GameObjects.Image;
-  private guardShadow!: Phaser.GameObjects.Image;
   private guardCone!: Phaser.GameObjects.Graphics;
   private marker!: Phaser.GameObjects.Text;
   private alertArrow!: Phaser.GameObjects.Graphics;
@@ -93,22 +90,9 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // characters (each with a small offset drop shadow)
-    const charImage = (key: string, depth: number) => {
-      const src = this.textures.get(key).getSourceImage() as HTMLImageElement;
-      const h = (CHAR_W * src.height) / src.width;
-      const shadow = this.add.image(0, 0, key).setDisplaySize(CHAR_W, h).setTint(0x000000)
-        .setTintMode(Phaser.TintModes.FILL).setAlpha(0.35).setDepth(depth - 1);
-      return { img: this.add.image(0, 0, key).setDisplaySize(CHAR_W, h).setDepth(depth), shadow };
-    };
-    const pc = charImage('A1_player', D.player);
-    this.player.sprite = pc.img; this.player.shadow = pc.shadow;
-    const gc = charImage('A2_guard', D.guard);
-    this.guardSprite = gc.img; this.guardShadow = gc.shadow;
-    this.baseScale = { player: pc.img.scaleX, guard: gc.img.scaleX };
-    // feet sit between the drop shadow and the body
-    this.feetG = this.add.graphics().setDepth(D.player - 0.5);
-    this.guardFeetG = this.add.graphics().setDepth(D.guard - 0.5);
+    // characters: 2D rigs (src/rig.ts)
+    this.playerRig = new CharacterRig(this, 'P', D.player, { item: 'I1_flashlight' });
+    this.guardRig = new CharacterRig(this, 'G', D.guard, { item: 'I1_flashlight', radio: true });
     this.guardCone = this.add.graphics().setDepth(D.guardCone);
     this.marker = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: 'bold', fontSize: '26px', color: '#c9a14a' })
       .setOrigin(0.5).setDepth(D.marker).setVisible(false);
@@ -142,7 +126,7 @@ export class GameScene extends Phaser.Scene {
     // camera
     const cam = this.cameras.main;
     cam.setBounds(bounds.x, bounds.y, bounds.w, bounds.h);
-    cam.startFollow(this.player.sprite, false, 0.15, 0.15);
+    cam.startFollow(this.player, false, 0.15, 0.15);
     const fitZoom = () => cam.setZoom(Math.sqrt((this.scale.width * this.scale.height) / VIEW_AREA));
     fitZoom();
     this.scale.on(Phaser.Scale.Events.RESIZE, fitZoom);
@@ -356,18 +340,9 @@ export class GameScene extends Phaser.Scene {
 
   private updateCharacters() {
     const p = this.player, g = this.guard;
-    const pose = (img: Phaser.GameObjects.Image, shadow: Phaser.GameObjects.Image, c: { x: number; y: number; face: number; gait: typeof p.gait }, base: number) => {
-      const b = bodyPose(c.gait), r = c.face + b.rot;
-      const x = c.x - Math.sin(c.face) * b.side, y = c.y + Math.cos(c.face) * b.side;
-      img.setPosition(x, y).setRotation(r).setScale(base * b.scale);
-      shadow.setPosition(x + 3, y + 4).setRotation(r).setScale(base * b.scale);
-    };
-    pose(p.sprite, p.shadow, p, this.baseScale.player);
-    pose(this.guardSprite, this.guardShadow, g, this.baseScale.guard);
-    this.guardSprite.setAlpha(g.alpha);
-    this.guardShadow.setAlpha(0.35 * g.alpha);
-    this.feetG.clear(); drawFeet(this.feetG, p.gait, p.x, p.y, p.face, 0x2e2821, 1);
-    this.guardFeetG.clear(); drawFeet(this.guardFeetG, g.gait, g.x, g.y, g.face, 0x222733, g.alpha);
+    this.playerRig.update(p.x, p.y, p.face, { gait: p.gait, flashlightUp: controls.flashlight });
+    this.guardRig.update(g.x, g.y, g.face, { gait: g.gait, flashlightUp: true });
+    this.guardRig.setAlpha(g.alpha);
     const showMarker = g.alpha > 0.3 && (controls.seen || g.wait > 0);
     this.marker.setVisible(showMarker).setPosition(g.x, g.y - 40)
       .setText(controls.seen ? '!' : '?').setColor(controls.seen ? '#d04a3f' : '#c9a14a').setAlpha(g.alpha);
