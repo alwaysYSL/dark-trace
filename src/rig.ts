@@ -21,7 +21,7 @@ export type Vec = { x: number; y: number };
 const HIP = { x: -3, y: 6.5 };       // hip joint, y mirrored per side
 const FOOT_SWING = 21;               // matches the step length in gait.ts
 const FOOT_SPREAD = 7.5;
-const ARM_SWING = 5;                 // relaxed hands swing forward/back
+const ARM_SWING = 7;                 // hanging hands swing forward/back while walking
 // two-handed flashlight grip in front of the chest (like the original sprite)
 const GRIP_R = { x: 23, y: 3 };
 const GRIP_L = { x: 21.5, y: -2.5 };
@@ -113,12 +113,17 @@ export class CharacterRig {
     // flashlight on: both hands hold it in front; off: relaxed, slightly bent arms swinging with the step
     const swing = ph * ARM_SWING * amp;
     const shL = this.d.arms.L.shoulder, shR = this.d.arms.R.shoulder;
-    const relaxed = (sh: number[], sgn: number) => ({ x: 9 + sgn * swing, y: sh[1] + Math.sign(sh[1]) * 3 });
     const up = pose.flashlightUp;
-    const left = pose.leftHand ?? (up ? GRIP_L : relaxed(shL, 1));
-    const right = up ? GRIP_R : relaxed(shR, -1);
-    this.solveArm('L', left, bodyRot, place);
-    const handR = this.solveArm('R', right, bodyRot, place);
+    let handR: Vec;
+    if (up) {
+      this.solveArm('L', pose.leftHand ?? GRIP_L, bodyRot, place);
+      handR = this.solveArm('R', GRIP_R, bodyRot, place);
+    } else {
+      // empty hands hang down at the sides: seen from above only the hand peeks out next to the torso
+      if (pose.leftHand) this.solveArm('L', pose.leftHand, bodyRot, place); else this.hangArm('L', swing, bodyRot, place);
+      handR = this.hangArm('R', -swing, bodyRot, place);
+    }
+    void shL; void shR;
 
     if (this.held) {
       this.held.setVisible(up);
@@ -129,6 +134,27 @@ export class CharacterRig {
     if (this.radio) place(this.radio, { x: -2, y: shL[1] * 0.62 }, bodyRot, -0.25);
     const hp = this.d.parts.head.pos;
     place(this.head, { x: hp[0], y: hp[1] }, face + sway * 0.4, 0);
+  }
+
+  /**
+   * Hanging arm: the hand sits just outside the torso edge, and the forearm and upper arm point
+   * back inward under the torso (drawn below it), so only the hand and cuff are visible.
+   */
+  private hangArm(side: 'L' | 'R', swing: number, rot: number, place: (im: Phaser.GameObjects.Image, p: Vec, rot: number, lr: number) => void): Vec {
+    const a = this.arm[side], d = a.d;
+    const S = { x: d.shoulder[0], y: d.shoulder[1] };
+    const sgn = Math.sign(S.y);
+    const half = this.d.parts.torso.size[1] / 2;
+    const H = { x: swing - 1, y: sgn * (half - 4.5) };   // palm; fingers reach ~5 units further out
+    // forearm points from the hand toward a point under the shoulder
+    const dir = Math.atan2(S.y * 0.4 - H.y, S.x - 2 - H.x);
+    const E = { x: H.x + Math.cos(dir) * d.lowerLen, y: H.y + Math.sin(dir) * d.lowerLen };
+    const loAng = dir + Math.PI;                       // elbow -> hand
+    const ua = Math.max(Math.hypot(E.x - S.x, E.y - S.y), d.upperLen * 0.3);
+    place(a.up, S, rot, Math.atan2(E.y - S.y, E.x - S.x) - d.upperAngle);
+    place(a.lo, E, rot, loAng - d.lowerAngle);
+    a.up.setDisplaySize(d.upper.size[0], d.upper.size[1] * (ua / d.upperLen));
+    return H;
   }
 
   /**
