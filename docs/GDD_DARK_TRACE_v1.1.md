@@ -98,9 +98,9 @@ Ini salah satu elemen terpenting karena menjadi identitas visual game.
 
 | Elemen | Ukuran | Di mockup v3 |
 |---|---|---|
-| Karakter di layar | ±8% lebar layar | 64 unit → ±100 px pada layar 1280 px |
-| Lebar area pandang | ±12,5 C | 800 unit |
-| Tinggi area pandang (16:9) | ±7 C | 450 unit |
+| Karakter di layar | ±9% lebar layar | 64 unit → ±112 px pada layar 1280 px (zoom 1,75) |
+| Lebar area pandang | ±11,4 C | 731 unit |
+| Tinggi area pandang (16:9) | ±6,4 C | 411 unit |
 | Koridor | ±2 C | 120 unit |
 | Ruangan kecil–sedang | 5–6 C | 320–360 unit |
 | Pintu | ±1,3 C | 80 unit |
@@ -499,6 +499,18 @@ Karakter dibuka dengan progression reward. Perbedaan karakter harus terasa sebag
 | Interaction prompt | Dekat karakter |
 
 Action buttons utama: Interact (kontekstual), Crouch, Flashlight, Throw. Sprint memakai joystick (Bagian 4.3). Inventory memakai quick slot.
+
+Ukuran acuan pada layar 1280×720 (dari review mockup v3, HUD 1,25× lebih besar dari v2):
+
+| Elemen | Ukuran |
+|---|---|
+| Tombol Interact (utama) | diameter ±145 px |
+| Tombol lain (Crouch, Flashlight, Throw) | diameter ±95 px |
+| Joystick | diameter ±195 px |
+| Quick slot | ±65 × 65 px |
+| Teks HUD | 14–19 px |
+
+Tombol diskalakan dari sudut layar masing-masing, sehingga posisinya tetap menempel di tepi pada rasio layar apa pun.
 
 Tombol aksi kontekstual: dekat pintu, Interact menjadi **Open Door**. Dekat lemari, tombol yang sama menjadi **Hide**. Ini mengurangi jumlah tombol dan membuat UI lebih bersih.
 

@@ -8,7 +8,7 @@
 // ?art=ai   -> furniture/characters/floors from assets/sprites + assets/textures
 const ART = new URLSearchParams(location.search).get('art') || 'ai';
 const W = 1280, H = 720;
-const ZOOM = 1.6;
+const ZOOM = 1.75;
 const out = document.getElementById('c').getContext('2d');
 const mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return [c, c.getContext('2d')]; };
 let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
@@ -48,7 +48,7 @@ const explored = ['bath', 'corridor', 'kitchen', 'living', 'bed'];
 const texTile = { H1_floor_wood: 300, H2_floor_bathroom_tile: 240, H3_floor_kitchen_tile: 230, H4_floor_carpet: 300, H5_floor_herringbone: 220 };
 
 const player = { x: 400, y: 330, face: -0.2 };
-const guard = { x: 700, y: 272, face: Math.PI * 0.98 };
+const guard = { x: 670, y: 272, face: Math.PI * 0.98 };
 const bottle = { x: 468, y: 300 };
 // light: thin radius around the player, narrow long flashlight cone
 const LIGHT = { near: 55, coneHalf: 0.26, coneRange: 380 };
@@ -224,14 +224,14 @@ function render() {
 
   worldT(out);
   // trace: footsteps of an unseen guard in the kitchen, heading for the door
-  const from = [575, 176], to = [345, 180], n = 11, dir = Math.atan2(to[1] - from[1], to[0] - from[0]);
+  const from = [575, 182], to = [345, 184], n = 11, dir = Math.atan2(to[1] - from[1], to[0] - from[0]);
   for (let i = 0; i < n; i++) {
     const t = i / (n - 1), side = i % 2 ? 1 : -1;
     const x = from[0] + (to[0] - from[0]) * t - Math.sin(dir) * 7 * side, y = from[1] + (to[1] - from[1]) * t + Math.cos(dir) * 7 * side;
     obj(out, x, y, dir, g => { g.fillStyle = `rgba(201,161,74,${0.12 + 0.78 * t})`; g.beginPath(); g.ellipse(0, 0, 8, 4.5, 0, 0, 7); g.fill(); g.beginPath(); g.ellipse(10, 0, 3.5, 3.5, 0, 0, 7); g.fill(); });
   }
   out.strokeStyle = 'rgba(201,161,74,0.55)'; out.lineWidth = 1.6;
-  for (const r of [10, 18, 26]) { out.globalAlpha = 1 - r / 34; out.beginPath(); out.arc(to[0], to[1], r, 0, 7); out.stroke(); }
+  for (const r of [8, 14, 20]) { out.globalAlpha = 1 - r / 27; out.beginPath(); out.arc(to[0], to[1], r, 0, 7); out.stroke(); }
   out.globalAlpha = 1;
   out.fillStyle = P.wall; for (const [x, y, w, h] of walls) out.fillRect(x, y, w, h);
   if (ART === 'ai') drawSprite(out, 'A1_player', player.x, player.y, player.face, characterW);
@@ -246,15 +246,25 @@ function render() {
   hud();
 }
 
+const UI = 1.25;   // HUD scale (v3 review: HUD and buttons slightly larger)
 function hud() {
   const bar = (x, y, w, v, col, label) => { out.fillStyle = 'rgba(0,0,0,0.55)'; rr(out, x, y, w, 12, 6); out.fill(); out.fillStyle = col; rr(out, x + 2, y + 2, (w - 4) * v, 8, 4); out.fill(); out.fillStyle = P.hudText; out.font = '600 12px sans-serif'; out.textAlign = 'left'; out.fillText(label, x, y - 5); };
+  out.save(); out.translate(0, 0); out.scale(UI, UI); out.translate(-(0), -( 0));
   bar(28, 34, 180, 0.75, '#a9544b', 'HEALTH'); bar(28, 70, 180, 0.6, '#6e9a8f', 'STAMINA');
+  out.restore();
+  out.save(); out.translate(W / 2, 0); out.scale(UI, UI); out.translate(-(W / 2), -( 0));
   out.fillStyle = 'rgba(0,0,0,0.5)'; rr(out, W / 2 - 170, 18, 340, 38, 8); out.fill();
   out.fillStyle = P.hudText; out.font = '600 15px sans-serif'; out.textAlign = 'center'; out.fillText('Cari kunci pintu keluar  0 / 1', W / 2, 42);
+  out.restore();
+  out.save(); out.translate(W, 0); out.scale(UI, UI); out.translate(-(W), -( 0));
   out.strokeStyle = P.hudText; out.lineWidth = 2; out.strokeRect(W - 96, 28, 50, 22); out.fillStyle = P.hudText; out.fillRect(W - 45, 34, 4, 10);
   out.fillStyle = '#c9b77a'; out.fillRect(W - 93, 31, 44 * 0.35, 16); out.font = '600 13px sans-serif'; out.textAlign = 'right'; out.fillText('35%', W - 104, 45);
+  out.restore();
+  out.save(); out.translate(0, H); out.scale(UI, UI); out.translate(-(0), -( H));
   out.strokeStyle = 'rgba(216,212,200,0.35)'; out.lineWidth = 3; out.beginPath(); out.arc(150, 590, 78, 0, 7); out.stroke();
   out.fillStyle = 'rgba(216,212,200,0.25)'; out.beginPath(); out.arc(178, 572, 32, 0, 7); out.fill();
+  out.restore();
+  out.save(); out.translate(W, H); out.scale(UI, UI); out.translate(-(W), -( H));
   const btn = (x, y, r, label, icon, accent) => {
     out.fillStyle = 'rgba(10,10,10,0.55)'; out.beginPath(); out.arc(x, y, r, 0, 7); out.fill(); out.strokeStyle = accent || 'rgba(216,212,200,0.6)'; out.lineWidth = 3; out.stroke();
     out.save(); out.translate(x, y - 6); out.strokeStyle = out.fillStyle = accent || P.hudText; out.lineWidth = 3; icon(out); out.restore();
@@ -263,11 +273,14 @@ function hud() {
   btn(1150, 600, 58, 'AMBIL', g => { g.beginPath(); g.moveTo(-12, -14); g.lineTo(-12, 4); g.quadraticCurveTo(-12, 14, 0, 14); g.quadraticCurveTo(12, 14, 12, 2); g.lineTo(12, -8); g.stroke(); g.beginPath(); g.moveTo(-4, -18); g.lineTo(-4, 2); g.moveTo(4, -16); g.lineTo(4, 2); g.stroke(); }, P.info);
   btn(1030, 650, 38, 'JONGKOK', g => { g.beginPath(); g.arc(4, -12, 5, 0, 7); g.fill(); g.beginPath(); g.moveTo(2, -6); g.lineTo(-6, 4); g.lineTo(4, 6); g.lineTo(2, 14); g.moveTo(-6, 4); g.lineTo(-12, 12); g.stroke(); });
   btn(1060, 535, 38, 'SENTER', g => { g.fillRect(-14, -5, 14, 10); g.beginPath(); g.moveTo(0, -5); g.lineTo(8, -9); g.lineTo(8, 9); g.lineTo(0, 5); g.fill(); g.globalAlpha = 0.6; g.beginPath(); g.moveTo(11, -6); g.lineTo(18, -10); g.moveTo(11, 0); g.lineTo(19, 0); g.moveTo(11, 6); g.lineTo(18, 10); g.stroke(); });
-  btn(1170, 480, 38, 'LEMPAR', g => { g.setLineDash([3, 4]); g.beginPath(); g.moveTo(-14, 10); g.quadraticCurveTo(0, -22, 14, 6); g.stroke(); g.setLineDash([]); g.save(); g.translate(-12, 6); g.rotate(-0.6); g.fillRect(-4, -8, 8, 14); g.fillRect(-2, -12, 4, 5); g.restore(); });
+  btn(1150, 482, 38, 'LEMPAR', g => { g.setLineDash([3, 4]); g.beginPath(); g.moveTo(-14, 10); g.quadraticCurveTo(0, -22, 14, 6); g.stroke(); g.setLineDash([]); g.save(); g.translate(-12, 6); g.rotate(-0.6); g.fillRect(-4, -8, 8, 14); g.fillRect(-2, -12, 4, 5); g.restore(); });
+  out.restore();
+  out.save(); out.translate(W, 440); out.scale(UI, UI); out.translate(-(W), -( 440));
   for (let i = 0; i < 3; i++) { const y = 280 + i * 62; out.fillStyle = 'rgba(10,10,10,0.55)'; rr(out, W - 74, y, 52, 52, 8); out.fill(); out.strokeStyle = 'rgba(216,212,200,0.35)'; out.lineWidth = 2; out.stroke(); }
   obj(out, W - 48, 306, -0.7, g => { g.fillStyle = '#6f8f77'; rr(g, -6, -12, 12, 22, 3); g.fill(); g.fillRect(-3, -18, 6, 7); });
   obj(out, W - 48, 368, 0, g => { g.fillStyle = '#b8b2a2'; rr(g, -14, -10, 28, 20, 3); g.fill(); g.fillStyle = '#a9544b'; g.fillRect(-3, -7, 6, 14); g.fillRect(-7, -3, 14, 6); });
   out.fillStyle = P.hudText; out.font = '700 11px sans-serif'; out.textAlign = 'right'; out.fillText('x2', W - 26, 326); out.fillText('x1', W - 26, 388);
+  out.restore();
   out.textAlign = 'left'; out.font = '600 11px sans-serif'; out.fillStyle = 'rgba(216,212,200,0.5)';
   out.fillText(`MOCKUP v3 — art: ${ART === 'ai' ? 'AI assets' : 'code'} — zoom ${ZOOM}x`, 28, H - 14);
 }
