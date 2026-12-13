@@ -1,0 +1,344 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}canvas{display:block}</style></head>
+<body><canvas id="c" width="1280" height="720"></canvas>
+<script>
+const W = 1280, H = 720;
+const out = document.getElementById('c').getContext('2d');
+const mk = () => { const c = document.createElement('canvas'); c.width = W; c.height = H; return [c, c.getContext('2d')]; };
+
+// deterministic random
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+
+// ---------- palette (muted, tense) ----------
+const P = {
+  wall: '#0c0d0e', wood: '#5f5244', woodDark: '#544838', tileA: '#7d8584', tileB: '#6a7271',
+  carpet: '#4b5557', carpet2: '#4f4549', herring: '#6b5e4e', kitchen: '#6f7468',
+  sofa: '#56645a', sofaDark: '#47534a', table: '#4a3d31', rug: '#6a4f45', rugEdge: '#5a423a',
+  sheet: '#8c8880', blanket: '#5f4747', pillow: '#a29d93', metal: '#8a8f8f', ceramic: '#b8b9b2',
+  plant: '#4f6248', plantDark: '#3e4d39', wardrobe: '#3f3a34', box: '#7a6a50', boxDark: '#625540',
+  player: '#5c6650', playerDark: '#454d3c', skin: '#a48a74', hair: '#2a2420', pack: '#3d3a33',
+  guard: '#3f4a5a', guardDark: '#2f3846', cap: '#232a35',
+  threat: '#b5473f', sound: '#c9a14a', info: '#5f93a8', hudText: '#d8d4c8'
+};
+
+// ---------- level ----------
+const T = 14;
+const walls = [ // x,y,w,h
+  [-60, 40 - T/2, 1400, T],          // top
+  [360, 260 - T/2, 200, T], [650, 260 - T/2, 250 + T/2, T], // hall / living, door 560-650
+  [-60, 330 - T/2, 420, T],          // bathroom bottom
+  [360 - T/2, 40, T, 120], [360 - T/2, 220, T, 190], [360 - T/2, 480, T, 300], // left vertical, doors 160-220, 410-480
+  [900 - T/2, 40, T, 255], [900 - T/2, 365, T, 160], [900 - T/2, 595, T, 200], // right vertical, doors 295-365, 525-595
+  [900, 420 - T/2, 440, T],          // bedroom bottom
+];
+const segs = [];
+for (const [x, y, w, h] of walls) {
+  segs.push([x, y, x + w, y], [x + w, y, x + w, y + h], [x + w, y + h, x, y + h], [x, y + h, x, y]);
+}
+segs.push([0, 0, W, 0], [W, 0, W, H], [W, H, 0, H], [0, H, 0, 0]);
+
+function cast(ox, oy, a, max) {
+  const dx = Math.cos(a), dy = Math.sin(a); let best = max;
+  for (const [x1, y1, x2, y2] of segs) {
+    const sx = x2 - x1, sy = y2 - y1, den = dx * sy - dy * sx;
+    if (Math.abs(den) < 1e-9) continue;
+    const t = ((x1 - ox) * sy - (y1 - oy) * sx) / den;
+    const u = ((x1 - ox) * dy - (y1 - oy) * dx) / den;
+    if (t > 0 && u >= 0 && u <= 1 && t < best) best = t;
+  }
+  return best;
+}
+function visPoly(ox, oy, face, half, coneR, nearR) {
+  const pts = [];
+  for (let i = 0; i < 1440; i++) {
+    const a = i / 1440 * Math.PI * 2;
+    let d = Math.atan2(Math.sin(a - face), Math.cos(a - face));
+    const inCone = Math.abs(d) < half;
+    const r = cast(ox, oy, a, inCone ? coneR : nearR);
+    pts.push([ox + Math.cos(a) * r, oy + Math.sin(a) * r]);
+  }
+  return pts;
+}
+function conePoly(ox, oy, face, half, r) {
+  const pts = [[ox, oy]];
+  for (let i = 0; i <= 120; i++) {
+    const a = face - half + (2 * half) * i / 120;
+    const d = cast(ox, oy, a, r);
+    pts.push([ox + Math.cos(a) * d, oy + Math.sin(a) * d]);
+  }
+  return pts;
+}
+const fillPoly = (g, pts) => { g.beginPath(); g.moveTo(...pts[0]); for (const p of pts) g.lineTo(...p); g.closePath(); g.fill(); };
+
+// ---------- floors ----------
+function floorWood(g, x, y, w, h) {
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  const pw = 26;
+  for (let yy = y; yy < y + h; yy += pw) {
+    let xx = x - rnd() * 160;
+    while (xx < x + w) {
+      const len = 120 + rnd() * 120;
+      const v = rnd() * 0.12 - 0.06;
+      g.fillStyle = shade(P.wood, v); g.fillRect(xx, yy, len, pw);
+      g.fillStyle = 'rgba(0,0,0,0.22)'; g.fillRect(xx, yy + pw - 2, len, 2); g.fillRect(xx + len - 2, yy, 2, pw);
+      for (let k = 0; k < 3; k++) { g.fillStyle = 'rgba(0,0,0,0.06)'; g.fillRect(xx + rnd() * len, yy + 4 + rnd() * (pw - 8), 30 + rnd() * 40, 1); }
+      xx += len;
+    }
+  }
+  g.restore();
+}
+function floorTiles(g, x, y, w, h, s, a, b) {
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  for (let i = 0; x + i * s < x + w; i++) for (let j = 0; y + j * s < y + h; j++) {
+    g.fillStyle = shade((i + j) % 2 ? a : b, rnd() * 0.05); g.fillRect(x + i * s, y + j * s, s, s);
+  }
+  g.strokeStyle = 'rgba(0,0,0,0.18)'; g.lineWidth = 1.5;
+  for (let i = 0; x + i * s < x + w; i++) { g.beginPath(); g.moveTo(x + i * s, y); g.lineTo(x + i * s, y + h); g.stroke(); }
+  for (let j = 0; y + j * s < y + h; j++) { g.beginPath(); g.moveTo(x, y + j * s); g.lineTo(x + w, y + j * s); g.stroke(); }
+  g.restore();
+}
+function floorCarpet(g, x, y, w, h, c) {
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  g.fillStyle = c; g.fillRect(x, y, w, h);
+  for (let i = 0; i < w * h / 30; i++) { g.fillStyle = `rgba(${rnd() > .5 ? '255,255,255' : '0,0,0'},${0.03 + rnd() * 0.04})`; g.fillRect(x + rnd() * w, y + rnd() * h, 2, 2); }
+  g.restore();
+}
+function floorHerring(g, x, y, w, h) {
+  g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip();
+  g.fillStyle = P.herring; g.fillRect(x, y, w, h);
+  const L = 40, S = 13;
+  for (let j = -2; j < h / S + 4; j++) for (let i = -2; i < w / L + 4; i++) {
+    const bx = x + i * L, by = y + j * S * 2 - (i % 2) * S;
+    g.save(); g.translate(bx, by); g.rotate(i % 2 ? Math.PI / 4 : -Math.PI / 4);
+    g.fillStyle = shade(P.herring, rnd() * 0.12 - 0.06); g.fillRect(0, 0, L, S);
+    g.strokeStyle = 'rgba(0,0,0,0.2)'; g.strokeRect(0, 0, L, S); g.restore();
+  }
+  g.restore();
+}
+
+// ---------- furniture ----------
+function rr(g, x, y, w, h, r) { g.beginPath(); g.roundRect(x, y, w, h, r); }
+function obj(g, x, y, rot, fn) { g.save(); g.translate(x, y); g.rotate(rot); fn(g); g.restore(); }
+function shadowed(g, fn) { g.save(); g.shadowColor = 'rgba(0,0,0,0.45)'; g.shadowBlur = 10; g.shadowOffsetX = 4; g.shadowOffsetY = 5; fn(); g.restore(); }
+function sofa(g, w, h) {
+  shadowed(g, () => { g.fillStyle = P.sofaDark; rr(g, -w/2, -h/2, w, h, 10); g.fill(); });
+  g.fillStyle = P.sofa; rr(g, -w/2 + 12, -h/2 + 16, w - 24, h - 20, 6); g.fill();
+  g.strokeStyle = 'rgba(0,0,0,0.25)'; g.lineWidth = 2;
+  for (let i = 1; i < 3; i++) { const xx = -w/2 + 12 + (w - 24) * i / 3; g.beginPath(); g.moveTo(xx, -h/2 + 18); g.lineTo(xx, h/2 - 6); g.stroke(); }
+}
+function table(g, w, h) {
+  shadowed(g, () => { g.fillStyle = P.table; rr(g, -w/2, -h/2, w, h, 4); g.fill(); });
+  g.fillStyle = 'rgba(255,255,255,0.05)'; g.fillRect(-w/2 + 4, -h/2 + 4, w - 8, 3);
+}
+function rug(g, w, h) {
+  g.fillStyle = P.rugEdge; rr(g, -w/2, -h/2, w, h, 4); g.fill();
+  g.fillStyle = P.rug; g.fillRect(-w/2 + 10, -h/2 + 10, w - 20, h - 20);
+  g.strokeStyle = 'rgba(210,190,160,0.18)'; g.lineWidth = 2; g.strokeRect(-w/2 + 20, -h/2 + 20, w - 40, h - 40);
+  g.beginPath(); g.moveTo(-w/2 + 20, -h/2 + 20); g.lineTo(w/2 - 20, h/2 - 20); g.moveTo(w/2 - 20, -h/2 + 20); g.lineTo(-w/2 + 20, h/2 - 20); g.stroke();
+}
+function bed(g) {
+  shadowed(g, () => { g.fillStyle = P.wardrobe; rr(g, -70, -100, 140, 200, 6); g.fill(); });
+  g.fillStyle = P.sheet; rr(g, -64, -92, 128, 186, 6); g.fill();
+  g.fillStyle = P.pillow; rr(g, -56, -86, 50, 30, 8); g.fill(); rr(g, 6, -86, 50, 30, 8); g.fill();
+  g.fillStyle = P.blanket; rr(g, -66, -40, 132, 134, 6); g.fill();
+  g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(-66, -40, 132, 8);
+}
+function bathtub(g) {
+  shadowed(g, () => { g.fillStyle = P.ceramic; rr(g, -45, -90, 90, 180, 30); g.fill(); });
+  g.fillStyle = '#9aa0a0'; rr(g, -34, -78, 68, 156, 26); g.fill();
+  g.fillStyle = P.metal; g.beginPath(); g.arc(0, -66, 5, 0, 7); g.fill();
+}
+function toilet(g) {
+  shadowed(g, () => { g.fillStyle = P.ceramic; rr(g, -18, -30, 36, 16, 4); g.fill(); g.beginPath(); g.ellipse(0, 6, 17, 22, 0, 0, 7); g.fill(); });
+  g.fillStyle = '#9aa0a0'; g.beginPath(); g.ellipse(0, 8, 10, 14, 0, 0, 7); g.fill();
+}
+function sink(g) {
+  shadowed(g, () => { g.fillStyle = P.ceramic; rr(g, -26, -18, 52, 36, 6); g.fill(); });
+  g.fillStyle = '#9aa0a0'; g.beginPath(); g.ellipse(0, 3, 17, 11, 0, 0, 7); g.fill();
+  g.fillStyle = P.metal; g.fillRect(-2, -16, 4, 9);
+}
+function plant(g, r) {
+  shadowed(g, () => { g.fillStyle = '#5a4a3c'; g.beginPath(); g.arc(0, 0, r * 0.55, 0, 7); g.fill(); });
+  for (let i = 0; i < 9; i++) {
+    const a = i / 9 * Math.PI * 2 + rnd() * 0.3;
+    g.fillStyle = i % 2 ? P.plant : P.plantDark;
+    g.beginPath(); g.ellipse(Math.cos(a) * r * 0.45, Math.sin(a) * r * 0.45, r * 0.55, r * 0.22, a, 0, 7); g.fill();
+  }
+}
+function lamp(g) {
+  shadowed(g, () => { g.fillStyle = '#6b6152'; g.beginPath(); g.arc(0, 0, 16, 0, 7); g.fill(); });
+  g.strokeStyle = 'rgba(0,0,0,0.3)'; g.lineWidth = 2; g.beginPath(); g.arc(0, 0, 10, 0, 7); g.stroke();
+  g.fillStyle = '#3b352d'; g.beginPath(); g.arc(0, 0, 3, 0, 7); g.fill();
+}
+function counter(g, w) {
+  shadowed(g, () => { g.fillStyle = '#4d4a44'; g.fillRect(-w/2, -24, w, 48); });
+  g.fillStyle = '#5d5a53'; g.fillRect(-w/2 + 4, -20, w - 8, 40);
+  // stove
+  g.fillStyle = '#2b2b2b'; g.fillRect(w/2 - 80, -18, 62, 36);
+  g.strokeStyle = '#555'; g.lineWidth = 2;
+  for (const [cx, cy] of [[-14, -7], [14, -7], [-14, 9], [14, 9]]) { g.beginPath(); g.arc(w/2 - 49 + cx, cy * 0.9, 6, 0, 7); g.stroke(); }
+  sinkAt(g, -w/2 + 60);
+}
+function sinkAt(g, x) { g.fillStyle = '#8f9493'; rr(g, x - 22, -15, 44, 30, 4); g.fill(); g.fillStyle = '#6f7473'; rr(g, x - 16, -10, 32, 20, 3); g.fill(); }
+function wardrobe(g, w, h) {
+  shadowed(g, () => { g.fillStyle = P.wardrobe; g.fillRect(-w/2, -h/2, w, h); });
+  g.strokeStyle = 'rgba(0,0,0,0.35)'; g.lineWidth = 2; g.beginPath(); g.moveTo(0, -h/2 + 4); g.lineTo(0, h/2 - 4); g.stroke();
+  g.fillStyle = 'rgba(255,255,255,0.05)'; g.fillRect(-w/2 + 3, -h/2 + 3, w - 6, 3);
+}
+function crate(g, s) {
+  shadowed(g, () => { g.fillStyle = P.box; g.fillRect(-s/2, -s/2, s, s); });
+  g.fillStyle = P.boxDark; g.fillRect(-s/2, -3, s, 6);
+  g.strokeStyle = 'rgba(0,0,0,0.3)'; g.lineWidth = 1.5; g.strokeRect(-s/2 + 1, -s/2 + 1, s - 2, s - 2);
+}
+function tvStand(g) {
+  shadowed(g, () => { g.fillStyle = P.table; g.fillRect(-80, -16, 160, 32); });
+  g.fillStyle = '#1a1c1e'; g.fillRect(-60, -6, 120, 8);
+}
+function chair(g) { shadowed(g, () => { g.fillStyle = '#5a4c3e'; rr(g, -14, -14, 28, 28, 4); g.fill(); }); g.fillStyle = '#4a3e33'; g.fillRect(-14, -14, 28, 7); }
+
+// ---------- characters ----------
+function person(g, body, bodyDark, head, isGuard) {
+  // shadow
+  g.fillStyle = 'rgba(0,0,0,0.35)'; g.beginPath(); g.ellipse(4, 5, 24, 18, 0, 0, 7); g.fill();
+  // arms forward (facing +x)
+  g.fillStyle = bodyDark;
+  rr(g, 2, -15, 22, 9, 4); g.fill(); rr(g, 2, 6, 22, 9, 4); g.fill();
+  g.fillStyle = P.skin; g.beginPath(); g.arc(25, -10, 4.5, 0, 7); g.arc(25, 10, 4.5, 0, 7); g.fill();
+  // backpack / torso
+  if (!isGuard) { g.fillStyle = P.pack; rr(g, -22, -12, 12, 24, 4); g.fill(); }
+  g.fillStyle = body; g.beginPath(); g.ellipse(-2, 0, 14, 21, 0, 0, 7); g.fill();
+  g.strokeStyle = 'rgba(0,0,0,0.5)'; g.lineWidth = 2; g.stroke();
+  // head
+  g.fillStyle = head; g.beginPath(); g.arc(1, 0, 10, 0, 7); g.fill();
+  if (isGuard) { g.fillStyle = P.cap; g.beginPath(); g.arc(0, 0, 10.5, 0, 7); g.fill(); g.fillRect(6, -7, 8, 14); }
+  else { g.fillStyle = 'rgba(255,255,255,0.06)'; g.beginPath(); g.arc(-2, -3, 5, 0, 7); g.fill(); }
+}
+function flashlightProp(g) { g.fillStyle = '#2a2a2a'; g.fillRect(24, -3, 16, 6); g.fillStyle = '#d9d2b8'; g.fillRect(39, -3.5, 2, 7); }
+
+// ---------- build world ----------
+const [wc, wg] = mk();
+wg.fillStyle = '#222'; wg.fillRect(0, 0, W, H);
+floorTiles(wg, -60, 40, 420, 290, 36, P.tileA, P.tileB);       // bathroom
+floorTiles(wg, 360, 40, 540, 220, 44, P.kitchen, '#676c61'); // kitchen / hall
+floorWood(wg, 360, 260, 540, 520);                                // living
+floorCarpet(wg, 900, 40, 440, 380, P.carpet);                     // bedroom
+floorHerring(wg, 900, 420, 440, 360);                             // storage/hall
+floorCarpet(wg, -60, 330, 420, 450, P.carpet2);                   // unknown room
+
+// bathroom
+obj(wg, 90, 160, 0, bathtub); obj(wg, 300, 80, Math.PI / 2, toilet); obj(wg, 220, 70, 0, sink); obj(wg, 300, 290, 0, g => plant(g, 26));
+// kitchen
+obj(wg, 560, 75, 0, g => counter(g, 300)); obj(wg, 800, 150, 0, g => table(g, 90, 70)); obj(wg, 800, 100, 0, chair); obj(wg, 800, 200, Math.PI, chair); obj(wg, 750, 150, -Math.PI / 2, chair); obj(wg, 850, 150, Math.PI / 2, chair);
+// living
+obj(wg, 600, 560, 0, g => rug(g, 260, 170)); obj(wg, 600, 680, 0, g => sofa(g, 230, 80)); obj(wg, 600, 560, 0, g => table(g, 120, 60));
+obj(wg, 440, 530, Math.PI / 2, g => sofa(g, 150, 70)); obj(wg, 600, 290, 0, tvStand); obj(wg, 860, 690, 0, lamp); obj(wg, 400, 300, 0, g => plant(g, 30));
+obj(wg, 860, 300, 0, g => crate(g, 40));
+// bedroom
+obj(wg, 1150, 160, 0, bed); obj(wg, 1060, 75, 0, lamp); obj(wg, 960, 120, Math.PI / 2, g => wardrobe(g, 120, 50)); obj(wg, 1260, 370, 0, g => plant(g, 28)); obj(wg, 1030, 390, 0, g => rug(g, 120, 40));
+// storage
+obj(wg, 1000, 650, 0.1, g => crate(g, 52)); obj(wg, 1050, 680, -0.2, g => crate(g, 40)); obj(wg, 1230, 520, 0, g => wardrobe(g, 120, 46)); obj(wg, 1100, 600, 0, g => crate(g, 34));
+// unknown room
+obj(wg, 150, 500, 0, bed);
+
+// ---------- player / guard ----------
+const px = 650, py = 470, face = -0.55;
+const gx = 1040, gy = 255, gface = Math.PI * 0.9;
+
+// lit-layer contents (entities only visible in light)
+const [lc, lg] = mk();
+lg.filter = 'saturate(0.85) brightness(1.05)'; lg.drawImage(wc, 0, 0); lg.filter = 'none';
+// interactive bottle (blue = interactive)
+obj(lg, 720, 420, 0.6, g => { g.fillStyle = '#4f6a55'; rr(g, -10, -4, 20, 8, 3); g.fill(); g.fillRect(9, -2, 7, 4); });
+lg.strokeStyle = 'rgba(95,147,168,0.9)'; lg.lineWidth = 2; lg.setLineDash([5, 4]); lg.beginPath(); lg.arc(720, 420, 20, 0, 7); lg.stroke(); lg.setLineDash([]);
+// guard vision cone
+lg.fillStyle = 'rgba(181,71,63,0.18)'; fillPoly(lg, conePoly(gx, gy, gface, 0.5, 260));
+lg.strokeStyle = 'rgba(181,71,63,0.5)'; lg.lineWidth = 1.5; lg.stroke();
+obj(lg, gx, gy, gface, g => { person(g, P.guard, P.guardDark, P.cap, true); g.fillStyle = '#2a2a2a'; g.fillRect(24, -3, 14, 6); });
+// warm flashlight grade
+const grad = lg.createRadialGradient(px, py, 40, px, py, 470);
+grad.addColorStop(0, 'rgba(255,240,205,0.0)'); grad.addColorStop(0.55, 'rgba(20,16,10,0.15)'); grad.addColorStop(1, 'rgba(0,0,0,0.65)');
+lg.fillStyle = grad; lg.fillRect(0, 0, W, H);
+lg.globalCompositeOperation = 'soft-light'; lg.fillStyle = 'rgba(230,205,150,0.35)'; lg.fillRect(0, 0, W, H); lg.globalCompositeOperation = 'source-over';
+// mask
+const [mc, mg] = mk();
+mg.fillStyle = '#fff'; fillPoly(mg, visPoly(px, py, face, 0.42, 470, 105));
+const [mc2, mg2] = mk(); mg2.filter = 'blur(7px)'; mg2.drawImage(mc, 0, 0);
+lg.globalCompositeOperation = 'destination-in'; lg.drawImage(mc2, 0, 0); lg.globalCompositeOperation = 'source-over';
+
+// ---------- compose ----------
+out.fillStyle = '#060606'; out.fillRect(0, 0, W, H);
+// explored (remembered) areas: dim + desaturated, no enemies
+out.save(); out.beginPath();
+for (const [x, y, w, h] of [[360, 40, 540, 220], [360, 260, 540, 520], [900, 40, 440, 380], [900, 420, 440, 360]]) out.rect(x, y, w, h);
+out.clip(); out.filter = 'saturate(0.3) brightness(0.48)'; out.drawImage(wc, 0, 0); out.filter = 'none'; out.restore();
+// cool tint on dark
+out.globalCompositeOperation = 'multiply'; out.fillStyle = '#7f8c99'; out.fillRect(0, 0, W, H); out.globalCompositeOperation = 'source-over';
+out.drawImage(lc, 0, 0);
+
+// trace: guard footprints heard in kitchen (sound = amber)
+const steps = [[470, 200], [500, 175], [530, 200], [560, 175], [590, 200], [620, 176], [650, 200], [680, 175]];
+steps.forEach(([x, y], i) => {
+  const a = 0.15 + 0.75 * (i / (steps.length - 1));
+  obj(out, x, y, 0, g => { g.fillStyle = `rgba(201,161,74,${a})`; g.beginPath(); g.ellipse(0, 0, 8, 4.5, 0, 0, 7); g.fill(); g.beginPath(); g.ellipse(10, 0, 3.5, 3.5, 0, 0, 7); g.fill(); });
+});
+out.strokeStyle = 'rgba(201,161,74,0.55)'; out.lineWidth = 2;
+for (const r of [18, 32, 46]) { out.globalAlpha = 1 - r / 60; out.beginPath(); out.arc(700, 176, r, 0, 7); out.stroke(); }
+out.globalAlpha = 1;
+
+// walls
+out.fillStyle = P.wall; for (const [x, y, w, h] of walls) out.fillRect(x, y, w, h);
+// player on top
+obj(out, px, py, face, g => { person(g, P.player, P.playerDark, P.hair, false); flashlightProp(g); });
+
+// guard alert marker "?" (suspicious = amber)
+out.fillStyle = P.sound; out.font = 'bold 26px sans-serif'; out.textAlign = 'center'; out.fillText('?', gx - 4, gy - 30);
+
+// vignette + grain
+const vg = out.createRadialGradient(W / 2, H / 2, 260, W / 2, H / 2, 820);
+vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.7)'); out.fillStyle = vg; out.fillRect(0, 0, W, H);
+for (let i = 0; i < 9000; i++) { out.fillStyle = `rgba(255,255,255,${rnd() * 0.035})`; out.fillRect(rnd() * W, rnd() * H, 1, 1); }
+
+// ---------- HUD ----------
+function bar(x, y, w, v, col, label) {
+  out.fillStyle = 'rgba(0,0,0,0.55)'; rr(out, x, y, w, 12, 6); out.fill();
+  out.fillStyle = col; rr(out, x + 2, y + 2, (w - 4) * v, 8, 4); out.fill();
+  out.fillStyle = P.hudText; out.font = '600 12px sans-serif'; out.textAlign = 'left'; out.fillText(label, x, y - 5);
+}
+bar(28, 34, 180, 0.75, '#a9544b', 'HEALTH'); bar(28, 70, 180, 0.6, '#6e9a8f', 'STAMINA');
+// objective
+out.fillStyle = 'rgba(0,0,0,0.5)'; rr(out, W / 2 - 170, 18, 340, 38, 8); out.fill();
+out.fillStyle = P.hudText; out.font = '600 15px sans-serif'; out.textAlign = 'center'; out.fillText('Cari kunci pintu keluar  0 / 1', W / 2, 42);
+// battery
+out.strokeStyle = P.hudText; out.lineWidth = 2; out.strokeRect(W - 96, 28, 50, 22); out.fillStyle = P.hudText; out.fillRect(W - 45, 34, 4, 10);
+out.fillStyle = '#c9b77a'; out.fillRect(W - 93, 31, 44 * 0.35, 16);
+out.font = '600 13px sans-serif'; out.textAlign = 'right'; out.fillText('35%', W - 104, 45);
+// joystick
+out.strokeStyle = 'rgba(216,212,200,0.35)'; out.lineWidth = 3; out.beginPath(); out.arc(150, 590, 78, 0, 7); out.stroke();
+out.fillStyle = 'rgba(216,212,200,0.25)'; out.beginPath(); out.arc(178, 572, 32, 0, 7); out.fill();
+// buttons
+function btn(x, y, r, label, icon, accent) {
+  out.fillStyle = 'rgba(10,10,10,0.55)'; out.beginPath(); out.arc(x, y, r, 0, 7); out.fill();
+  out.strokeStyle = accent || 'rgba(216,212,200,0.6)'; out.lineWidth = 3; out.stroke();
+  out.save(); out.translate(x, y - (label ? 6 : 0)); out.strokeStyle = out.fillStyle = accent || P.hudText; out.lineWidth = 3; icon(out); out.restore();
+  if (label) { out.fillStyle = accent || P.hudText; out.font = '700 11px sans-serif'; out.textAlign = 'center'; out.fillText(label, x, y + r - 14); }
+}
+btn(1150, 600, 58, 'AMBIL', g => { g.beginPath(); g.moveTo(-12, -14); g.lineTo(-12, 4); g.quadraticCurveTo(-12, 14, 0, 14); g.quadraticCurveTo(12, 14, 12, 2); g.lineTo(12, -8); g.stroke(); g.beginPath(); g.moveTo(-4, -18); g.lineTo(-4, 2); g.moveTo(4, -16); g.lineTo(4, 2); g.stroke(); }, P.info);
+btn(1030, 650, 38, 'JONGKOK', g => { g.beginPath(); g.arc(4, -12, 5, 0, 7); g.fill(); g.beginPath(); g.moveTo(2, -6); g.lineTo(-6, 4); g.lineTo(4, 6); g.lineTo(2, 14); g.moveTo(-6, 4); g.lineTo(-12, 12); g.stroke(); });
+btn(1060, 535, 38, 'SENTER', g => { g.fillRect(-14, -5, 14, 10); g.beginPath(); g.moveTo(0, -5); g.lineTo(8, -9); g.lineTo(8, 9); g.lineTo(0, 5); g.fill(); g.globalAlpha = 0.6; g.beginPath(); g.moveTo(11, -6); g.lineTo(18, -10); g.moveTo(11, 0); g.lineTo(19, 0); g.moveTo(11, 6); g.lineTo(18, 10); g.stroke(); });
+btn(1170, 480, 38, 'LEMPAR', g => { g.setLineDash([3, 4]); g.beginPath(); g.moveTo(-14, 10); g.quadraticCurveTo(0, -22, 14, 6); g.stroke(); g.setLineDash([]); g.save(); g.translate(-12, 6); g.rotate(-0.6); g.fillRect(-4, -8, 8, 14); g.fillRect(-2, -12, 4, 5); g.restore(); });
+// quick slots
+for (let i = 0; i < 3; i++) {
+  const y = 250 + i * 62;
+  out.fillStyle = 'rgba(10,10,10,0.55)'; rr(out, W - 74, y, 52, 52, 8); out.fill(); out.strokeStyle = 'rgba(216,212,200,0.35)'; out.lineWidth = 2; out.stroke();
+}
+obj(out, W - 48, 276, -0.7, g => { g.fillStyle = '#6f8f77'; rr(g, -6, -12, 12, 22, 3); g.fill(); g.fillRect(-3, -18, 6, 7); });
+obj(out, W - 48, 338, 0, g => { g.fillStyle = '#b8b2a2'; rr(g, -14, -10, 28, 20, 3); g.fill(); g.fillStyle = '#a9544b'; g.fillRect(-3, -7, 6, 14); g.fillRect(-7, -3, 14, 6); });
+out.fillStyle = P.hudText; out.font = '700 11px sans-serif'; out.textAlign = 'right'; out.fillText('x2', W - 26, 296); out.fillText('x1', W - 26, 358);
+
+function shade(hex, v) {
+  const n = parseInt(hex.slice(1), 16); let r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  const f = c => Math.max(0, Math.min(255, Math.round(c * (1 + v))));
+  return `rgb(${f(r)},${f(g)},${f(b)})`;
+}
+document.title = 'done';
+</script></body></html>
