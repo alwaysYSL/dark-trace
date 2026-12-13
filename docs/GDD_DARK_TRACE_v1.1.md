@@ -206,6 +206,17 @@ Pemain harus memiliki kontrol yang responsif dan mudah digunakan.
 - Menghabiskan stamina.
 - Menghasilkan suara lebih besar.
 
+### 4.1b Animasi berjalan (prosedural)
+
+Supaya karakter tidak terlihat meluncur, animasi jalan dibuat dari kode tanpa sprite tambahan (`src/gait.ts`):
+- **Kaki:** dua sepatu oval digambar di bawah badan dan bergantian maju-mundur ±0,35 C, jadi ujungnya muncul di depan dan belakang badan.
+- **Badan:** bergoyang ±3,4° dan berdenyut skala ±2% setiap langkah, plus geser kecil ke samping.
+- **Ritme:** satu langkah setiap ±0,8 C jarak yang benar-benar ditempuh, sehingga animasi berhenti saat menabrak dinding dan melambat saat joystick hanya didorong sedikit.
+- **Akselerasi:** pemain mencapai kecepatan penuh dan berhenti dalam ±0,15 detik. Penjaga melambat sebelum titik berhenti dan mulai pelan lagi setelahnya.
+- **Jejak kaki penjaga** (Bagian 3.5) dibuat tepat di posisi kaki yang menapak.
+
+Kalau masih terasa kaku, Phase 5 bisa memakai sprite per bagian tubuh (badan, kepala, lengan, kaki) yang digerakkan dari kode. Sistem kaki dan akselerasi ini tetap dipakai.
+
 ### 4.2 Movement Parameters
 
 Angka berikut adalah target awal untuk prototipe, bukan hasil pengujian.
