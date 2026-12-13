@@ -8,7 +8,8 @@ Game mobile top-down tactical stealth survival. Single player, landscape, TypeSc
 
 | Aksi | Ponsel | Keyboard |
 |---|---|---|
-| Gerak | Sentuh dan geser di separuh kiri layar (floating joystick) | WASD / panah |
+| Gerak | Joystick tetap di kiri bawah | WASD / panah |
+| Melihat sekitar (putar senter + intip dengan kamera) | Geser di separuh kanan layar | Klik-tahan dan geser mouse di separuh kanan |
 | Senter on/off | Tombol SENTER | F |
 | Fullscreen + kunci landscape (Android) | Tombol ⛶ kanan atas | – |
 

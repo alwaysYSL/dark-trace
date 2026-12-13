@@ -3,16 +3,19 @@ import { assetUrls } from '../assets';
 import { controls } from '../controls';
 import { bounds, floorTile, patrol, playerStart, props, rooms, walls, type Rect } from '../level';
 import {
-  angleDiff, conePolygon, hasLineOfSight, pointInPolygon, segmentsFromRects, visibilityPolygon, type Seg,
+  angleDiff, circlePolygon, conePolygon, hasLineOfSight, pointInPolygon, segmentsFromRects, type Seg,
 } from '../visibility';
 
 // ---- tuning (GDD 3.1 / 3.2 / 4.2; C = character width = 64 units) ----
 const CHAR_W = 64;
 const VIEW_AREA = 731 * 411;          // world area visible on screen (mockup v3, 16:9)
 const PLAYER_RADIUS = 20;
+const GUARD_RADIUS = 22;
 const WALK_SPEED = 200;               // units/s (~3.1 C/s)
 const TURN_SPEED = 12;                // rad/s
+const PEEK_DISTANCE = 140;            // camera shift while looking around (~2.2 C)
 const LIGHT_NEAR = 55;
+const NEAR_BRIGHTNESS = 0.72;         // near radius is dimmer than the flashlight beam
 const CONE_HALF = 0.26;
 const CONE_RANGE = 380;
 const GUARD_SPEED = 120;
@@ -23,7 +26,7 @@ const HEARING_RANGE = 384;            // 6 C: footprints of unseen guards
 const STEP_INTERVAL = 0.38;
 const FOOTPRINT_LIFE = 3.2;
 const FOG_SCALE = 0.5;
-const EXPLORED_REVEAL = 0.58;         // how much an explored area is uncovered (0..1)
+const EXPLORED_REVEAL = 0.5;          // how much an explored area is uncovered (0..1)
 
 const D = { floor: 0, prop: 10, guardCone: 18, guard: 20, warm: 25, fog: 30, trace: 35, wall: 40, player: 45, marker: 50 };
 
@@ -38,15 +41,22 @@ export class GameScene extends Phaser.Scene {
   private guardShadow!: Phaser.GameObjects.Image;
   private guardCone!: Phaser.GameObjects.Graphics;
   private marker!: Phaser.GameObjects.Text;
-  private visG!: Phaser.GameObjects.Graphics;
+  private alertArrow!: Phaser.GameObjects.Graphics;
+  private nearG!: Phaser.GameObjects.Graphics;
+  private coneG!: Phaser.GameObjects.Graphics;
   private warm!: Phaser.GameObjects.Graphics;
   private fog!: Phaser.GameObjects.RenderTexture;
   private explored!: Phaser.GameObjects.RenderTexture;
-  private falloff!: Phaser.GameObjects.Image;
+  private light!: Phaser.GameObjects.RenderTexture;
+  private beamFade!: Phaser.GameObjects.Image;
   private traceG!: Phaser.GameObjects.Graphics;
   private footprints: Footprint[] = [];
+  private nearPoly: number[] = [];
+  private conePoly: number[] = [];
+  private lastLight = { x: NaN, y: NaN, face: NaN, on: true };
+  private peek = { x: 0, y: 0 };
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
-  private time0 = 0;
+  private clock = 0;
 
   constructor() { super('Game'); }
 
@@ -79,12 +89,12 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
-    // characters
+    // characters (each with a small offset drop shadow)
     const charImage = (key: string, depth: number) => {
       const src = this.textures.get(key).getSourceImage() as HTMLImageElement;
       const h = (CHAR_W * src.height) / src.width;
       const shadow = this.add.image(0, 0, key).setDisplaySize(CHAR_W, h).setTint(0x000000)
-        .setTintMode(Phaser.TintModes.FILL).setAlpha(0.4).setDepth(depth - 1);
+        .setTintMode(Phaser.TintModes.FILL).setAlpha(0.35).setDepth(depth - 1);
       return { img: this.add.image(0, 0, key).setDisplaySize(CHAR_W, h).setDepth(depth), shadow };
     };
     const pc = charImage('A1_player', D.player);
@@ -94,14 +104,16 @@ export class GameScene extends Phaser.Scene {
     this.guardCone = this.add.graphics().setDepth(D.guardCone);
     this.marker = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: 'bold', fontSize: '26px', color: '#c9a14a' })
       .setOrigin(0.5).setDepth(D.marker).setVisible(false);
+    this.alertArrow = this.add.graphics().setDepth(D.marker);
 
     // walls
     const wg = this.add.graphics().setDepth(D.wall);
     wg.fillStyle(0x040506, 1);
     for (const w of walls) wg.fillRect(w.x, w.y, w.w, w.h);
 
-    // light + fog of war
-    this.visG = this.make.graphics({}, false);
+    // light + fog of war (all render textures cover the level bounds at half resolution)
+    this.nearG = this.make.graphics({}, false);
+    this.coneG = this.make.graphics({}, false);
     this.warm = this.add.graphics().setDepth(D.warm).setBlendMode(Phaser.BlendModes.ADD);
     const fw = Math.ceil(bounds.w * FOG_SCALE), fh = Math.ceil(bounds.h * FOG_SCALE);
     const setupRT = (rt: Phaser.GameObjects.RenderTexture) => {
@@ -109,14 +121,14 @@ export class GameScene extends Phaser.Scene {
       rt.camera.setZoom(FOG_SCALE).centerOn(bounds.x + bounds.w / 2, bounds.y + bounds.h / 2);
       return rt;
     };
-    this.explored = setupRT(this.make.renderTexture({ width: fw, height: fh }, false));
-    this.explored.setAlpha(EXPLORED_REVEAL);
+    this.explored = setupRT(this.make.renderTexture({ width: fw, height: fh }, false)).setAlpha(EXPLORED_REVEAL);
+    this.light = setupRT(this.make.renderTexture({ width: fw, height: fh }, false));
     this.fog = setupRT(this.add.renderTexture(0, 0, fw, fh)).setDepth(D.fog);
     if (this.renderer.type === Phaser.WEBGL) {
       this.fog.enableFilters();
-      this.fog.filters!.internal.addBlur(1, 2, 2, 1);
+      this.fog.filters!.internal.addBlur(0, 2, 2, 1);
     }
-    this.falloff = this.make.image({ key: this.makeFalloffTexture(), add: false });
+    this.beamFade = this.make.image({ key: this.makeBeamFadeTexture(), add: false });
     this.traceG = this.add.graphics().setDepth(D.trace);
 
     // camera
@@ -136,16 +148,21 @@ export class GameScene extends Phaser.Scene {
     this.scene.launch('UI');
   }
 
-  /** Radial gradient: transparent near the player, dark toward the end of the flashlight. */
-  private makeFalloffTexture(): string {
-    const key = 'falloff', size = CONE_RANGE * 2 * FOG_SCALE;
+  /**
+   * Erased from the light mask: 0 near the player, rising toward the end of the beam,
+   * so the flashlight fades out instead of ending in a hard edge. It only ever reduces light,
+   * so it can't darken anything outside the lit area.
+   */
+  private makeBeamFadeTexture(): string {
+    const key = 'beamFade', size = Math.ceil(CONE_RANGE * 2 * FOG_SCALE);
     if (this.textures.exists(key)) return key;
     const tex = this.textures.createCanvas(key, size, size)!;
     const ctx = tex.getContext();
-    const g = ctx.createRadialGradient(size / 2, size / 2, size * 0.08, size / 2, size / 2, size / 2);
+    const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
     g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(0.55, 'rgba(0,0,0,0.12)');
-    g.addColorStop(1, 'rgba(0,0,0,0.6)');
+    g.addColorStop(0.35, 'rgba(0,0,0,0)');
+    g.addColorStop(0.75, 'rgba(0,0,0,0.3)');
+    g.addColorStop(1, 'rgba(0,0,0,0.7)');
     ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
     tex.refresh();
     return key;
@@ -153,10 +170,12 @@ export class GameScene extends Phaser.Scene {
 
   update(_t: number, deltaMs: number) {
     const dt = Math.min(deltaMs / 1000, 0.05);
-    this.time0 += dt;
+    this.clock += dt;
     this.updatePlayer(dt);
     this.updateGuard(dt);
+    this.separatePlayerFromGuard();
     this.updateLightAndFog();
+    this.updateDetection();
     this.updateCharacters();
     this.updateTrace(dt);
   }
@@ -172,10 +191,22 @@ export class GameScene extends Phaser.Scene {
     if (mag > 0.05) {
       p.x += mx * WALK_SPEED * dt;
       p.y += my * WALK_SPEED * dt;
-      const target = Math.atan2(my, mx);
-      p.face += Phaser.Math.Clamp(angleDiff(target, p.face), -TURN_SPEED * dt, TURN_SPEED * dt);
       for (let i = 0; i < 2; i++) this.resolveCollisions(p, PLAYER_RADIUS);
     }
+
+    // facing: the look drag (right side) wins over the walking direction
+    const lookMag = Math.hypot(controls.lookX, controls.lookY);
+    let target: number | null = null;
+    if (controls.lookActive && lookMag > 0.15) target = Math.atan2(controls.lookY, controls.lookX);
+    else if (mag > 0.05) target = Math.atan2(my, mx);
+    if (target !== null) p.face += Phaser.Math.Clamp(angleDiff(target, p.face), -TURN_SPEED * dt, TURN_SPEED * dt);
+
+    // camera peek toward the look direction
+    const want = controls.lookActive ? { x: controls.lookX * PEEK_DISTANCE, y: controls.lookY * PEEK_DISTANCE } : { x: 0, y: 0 };
+    const k2 = 1 - Math.exp(-dt * 6);
+    this.peek.x += (want.x - this.peek.x) * k2;
+    this.peek.y += (want.y - this.peek.y) * k2;
+    this.cameras.main.setFollowOffset(-this.peek.x, -this.peek.y);
   }
 
   private resolveCollisions(p: { x: number; y: number }, r: number) {
@@ -194,6 +225,16 @@ export class GameScene extends Phaser.Scene {
         else if (m === top) p.y = b.y - r; else p.y = b.y + b.h + r;
       }
     }
+  }
+
+  /** The guard is solid: push the player out of the guard's circle, then out of walls again. */
+  private separatePlayerFromGuard() {
+    const p = this.player, g = this.guard;
+    const dx = p.x - g.x, dy = p.y - g.y, d = Math.hypot(dx, dy), min = PLAYER_RADIUS + GUARD_RADIUS;
+    if (d >= min) return;
+    const nx = d > 1e-3 ? dx / d : Math.cos(g.face + Math.PI), ny = d > 1e-3 ? dy / d : Math.sin(g.face + Math.PI);
+    p.x = g.x + nx * min; p.y = g.y + ny * min;
+    for (let i = 0; i < 2; i++) this.resolveCollisions(p, PLAYER_RADIUS);
   }
 
   private updateGuard(dt: number) {
@@ -223,33 +264,51 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private visPoly: number[] = [];
+  private fillPoly(g: Phaser.GameObjects.Graphics, pts: number[], color: number, alpha: number) {
+    if (pts.length < 6) return;
+    g.fillStyle(color, alpha); g.beginPath(); g.moveTo(pts[0], pts[1]);
+    for (let i = 2; i < pts.length; i += 2) g.lineTo(pts[i], pts[i + 1]);
+    g.closePath(); g.fillPath();
+  }
 
   private updateLightAndFog() {
-    const p = this.player;
-    const on = controls.flashlight;
-    this.visPoly = visibilityPolygon(this.segs, p.x, p.y, p.face, on ? CONE_HALF : 0, CONE_RANGE, LIGHT_NEAR);
+    const p = this.player, on = controls.flashlight, last = this.lastLight;
+    // only rebuild the light when it changed: saves the raycasts and four texture passes per frame
+    if (Math.abs(p.x - last.x) < 0.3 && Math.abs(p.y - last.y) < 0.3 && Math.abs(p.face - last.face) < 0.004 && on === last.on) return;
+    Object.assign(last, { x: p.x, y: p.y, face: p.face, on });
 
-    const drawPoly = (g: Phaser.GameObjects.Graphics, color: number, alpha: number) => {
-      g.clear(); g.fillStyle(color, alpha); g.beginPath();
-      g.moveTo(this.visPoly[0], this.visPoly[1]);
-      for (let i = 2; i < this.visPoly.length; i += 2) g.lineTo(this.visPoly[i], this.visPoly[i + 1]);
-      g.closePath(); g.fillPath();
-    };
-    drawPoly(this.visG, 0xffffff, 1);
-    drawPoly(this.warm, 0xffd9a0, 0.06);
+    this.nearPoly = circlePolygon(this.segs, p.x, p.y, LIGHT_NEAR, 96);
+    this.conePoly = on ? conePolygon(this.segs, p.x, p.y, p.face, CONE_HALF, CONE_RANGE, 80) : [];
+    this.nearG.clear(); this.fillPoly(this.nearG, this.nearPoly, 0xffffff, 1);
+    this.coneG.clear(); this.fillPoly(this.coneG, this.conePoly, 0xffffff, 1);
 
-    this.explored.draw(this.visG).render();
-    this.falloff.setPosition(p.x, p.y).setScale(1 / FOG_SCALE);
-    this.fog.clear().fill(0x05080c, 1).erase(this.explored).erase(this.visG).draw(this.falloff).render();
+    // warm tint: strong in the beam, faint in the near radius
+    this.warm.clear();
+    this.fillPoly(this.warm, this.nearPoly, 0xffd9a0, 0.035);
+    this.fillPoly(this.warm, this.conePoly, 0xffd9a0, 0.13);
 
-    // guard: only visible inside the player's light
-    const g = this.guard;
-    const inLight = pointInPolygon(this.visPoly, g.x, g.y);
-    g.alpha = Phaser.Math.Linear(g.alpha, inLight ? 1 : 0, 0.25);
+    // explored memory: everything that was ever lit
+    this.explored.draw([this.nearG, this.coneG]).render();
 
-    // detection (Phase 1: indicator only)
-    const range = on ? GUARD_VIEW_RANGE_LIT : GUARD_VIEW_RANGE;
+    // light mask: near radius (dimmer) + beam (full), faded toward the end of the beam
+    this.nearG.setAlpha(NEAR_BRIGHTNESS);
+    this.beamFade.setPosition(p.x, p.y).setScale(1 / FOG_SCALE);
+    this.light.clear().draw([this.nearG, this.coneG]).erase(this.beamFade).render();
+    this.nearG.setAlpha(1);
+
+    this.fog.clear().fill(0x05080c, 1).erase(this.explored).erase(this.light).render();
+  }
+
+  private inLight(x: number, y: number) {
+    return pointInPolygon(this.nearPoly, x, y) || (this.conePoly.length > 0 && pointInPolygon(this.conePoly, x, y));
+  }
+
+  private updateDetection() {
+    const p = this.player, g = this.guard;
+    g.alpha = Phaser.Math.Linear(g.alpha, this.inLight(g.x, g.y) ? 1 : 0, 0.25);
+
+    // Phase 1: indicator only, the guard does not react yet
+    const range = controls.flashlight ? GUARD_VIEW_RANGE_LIT : GUARD_VIEW_RANGE;
     const dist = Math.hypot(p.x - g.x, p.y - g.y);
     controls.seen = dist < range + PLAYER_RADIUS
       && Math.abs(angleDiff(Math.atan2(p.y - g.y, p.x - g.x), g.face)) < GUARD_VIEW_HALF
@@ -259,10 +318,21 @@ export class GameScene extends Phaser.Scene {
     if (g.alpha > 0.02) {
       const cone = conePolygon(this.segs, g.x, g.y, g.face, GUARD_VIEW_HALF, GUARD_VIEW_RANGE);
       const col = controls.seen ? 0xd04a3f : 0xb5473f;
-      this.guardCone.fillStyle(col, (controls.seen ? 0.3 : 0.18) * g.alpha).lineStyle(1.5, col, 0.5 * g.alpha);
-      this.guardCone.beginPath(); this.guardCone.moveTo(cone[0], cone[1]);
-      for (let i = 2; i < cone.length; i += 2) this.guardCone.lineTo(cone[i], cone[i + 1]);
-      this.guardCone.closePath(); this.guardCone.fillPath(); this.guardCone.strokePath();
+      this.guardCone.lineStyle(1.5, col, 0.5 * g.alpha);
+      this.fillPoly(this.guardCone, cone, col, (controls.seen ? 0.3 : 0.18) * g.alpha);
+      this.guardCone.strokePath();
+    }
+
+    // direction indicator: a red chevron next to the player, pointing at the guard that sees them
+    const ar = this.alertArrow.clear();
+    if (controls.seen) {
+      const a = Math.atan2(g.y - p.y, g.x - p.x), c = Math.cos(a), s = Math.sin(a);
+      const pulse = 0.65 + 0.35 * Math.sin(this.clock * 12);
+      const at = (fwd: number, side: number) => ({ x: p.x + c * fwd - s * side, y: p.y + s * fwd + c * side });
+      const tip = at(66, 0), l = at(48, -13), m = at(54, 0), r = at(48, 13);
+      ar.fillStyle(0xd04a3f, pulse).lineStyle(2, 0x1a0505, 0.8 * pulse);
+      ar.beginPath(); ar.moveTo(tip.x, tip.y); ar.lineTo(l.x, l.y); ar.lineTo(m.x, m.y); ar.lineTo(r.x, r.y); ar.closePath();
+      ar.fillPath(); ar.strokePath();
     }
   }
 
@@ -271,7 +341,7 @@ export class GameScene extends Phaser.Scene {
     p.sprite.setPosition(p.x, p.y).setRotation(p.face);
     p.shadow.setPosition(p.x + 3, p.y + 4).setRotation(p.face);
     this.guardSprite.setPosition(g.x, g.y).setRotation(g.face).setAlpha(g.alpha);
-    this.guardShadow.setPosition(g.x + 3, g.y + 4).setRotation(g.face).setAlpha(0.4 * g.alpha);
+    this.guardShadow.setPosition(g.x + 3, g.y + 4).setRotation(g.face).setAlpha(0.35 * g.alpha);
     const showMarker = g.alpha > 0.3 && (controls.seen || g.wait > 0);
     this.marker.setVisible(showMarker).setPosition(g.x, g.y - 40)
       .setText(controls.seen ? '!' : '?').setColor(controls.seen ? '#d04a3f' : '#c9a14a').setAlpha(g.alpha);
@@ -280,7 +350,7 @@ export class GameScene extends Phaser.Scene {
   private updateTrace(dt: number) {
     const p = this.player, g = this.guard;
     for (const f of this.footprints) f.age += dt;
-    this.footprints = this.footprints.filter((f) => f.age < FOOTPRINT_LIFE);
+    while (this.footprints.length && this.footprints[0].age >= FOOTPRINT_LIFE) this.footprints.shift();
     const tg = this.traceG;
     tg.clear();
     // footprints are only shown while the guard is unseen but within hearing range
@@ -290,21 +360,21 @@ export class GameScene extends Phaser.Scene {
       const a = 0.85 * (1 - f.age / FOOTPRINT_LIFE);
       const c = Math.cos(f.dir), s = Math.sin(f.dir);
       tg.fillStyle(0xc9a14a, a);
-      // sole: ellipse 16x8 along the walking direction, toe: small circle in front
+      // front of the foot: oval 16x8 ahead of the step point; heel: small circle behind it
       tg.beginPath();
       for (let i = 0; i < 12; i++) {
-        const t = (i / 12) * Math.PI * 2, ex = Math.cos(t) * 8, ey = Math.sin(t) * 4;
-        const x = f.x - c * 2 + ex * c - ey * s, y = f.y - s * 2 + ex * s + ey * c;
+        const t = (i / 12) * Math.PI * 2, ex = Math.cos(t) * 8, ey = Math.sin(t) * 4.2;
+        const x = f.x + c * 3 + ex * c - ey * s, y = f.y + s * 3 + ex * s + ey * c;
         if (i === 0) tg.moveTo(x, y); else tg.lineTo(x, y);
       }
       tg.closePath(); tg.fillPath();
-      tg.fillCircle(f.x + c * 9, f.y + s * 9, 3.5);
+      tg.fillCircle(f.x - c * 9, f.y - s * 9, 3.6);
     }
-    const last = this.footprints[this.footprints.length - 1];
-    if (last) {
-      const t = (this.time0 % 1);
+    const lastStep = this.footprints[this.footprints.length - 1];
+    if (lastStep) {
+      const t = this.clock % 1;
       tg.lineStyle(1.6, 0xc9a14a, 0.6 * (1 - t));
-      tg.strokeCircle(last.x, last.y, 8 + t * 18);
+      tg.strokeCircle(lastStep.x, lastStep.y, 8 + t * 18);
     }
   }
 }

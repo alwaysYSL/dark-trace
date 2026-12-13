@@ -67,6 +67,24 @@ function serveDist() {
   await page.waitForTimeout(900);
   await page.screenshot({ path: path.join(outDir, '06_seen.png') });
 
+  // Scenario: look/peek with a drag on the right side of the screen (touch-like mouse drag)
+  await place({ x: 430, y: 330, face: Math.PI / 2 }, { x: 180, y: 40, face: Math.PI / 2, target: 5 });
+  await page.waitForTimeout(800);
+  await page.mouse.move(1000, 300);
+  await page.mouse.down();
+  await page.mouse.move(1080, 270, { steps: 5 });
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: path.join(outDir, '07_look_peek.png') });
+  await page.mouse.up();
+
+  // Scenario: walk into the guard -> the player must not pass through
+  await place({ x: 180, y: 520, face: -Math.PI / 2 }, { x: 180, y: 340, face: Math.PI / 2, target: 6, wait: 0 });
+  await page.evaluate(() => { const s = window.game.scene.getScene('Game'); s.guard.wait = 30; s.guard.waitFace = Math.PI / 2; });
+  await hold(['KeyW'], 4000);
+  const blocked = await page.evaluate(() => { const s = window.game.scene.getScene('Game'); return { py: Math.round(s.player.y), gy: Math.round(s.guard.y) }; });
+  console.log('walk into guard:', JSON.stringify(blocked), blocked.py - blocked.gy >= 41 ? 'OK (blocked)' : 'FAIL (passed through)');
+  await page.screenshot({ path: path.join(outDir, '08_guard_blocks.png') });
+
   const state = await page.evaluate(() => {
     const s = window.game.scene.getScene('Game');
     return { player: { x: Math.round(s.player.x), y: Math.round(s.player.y) }, guard: { x: Math.round(s.guard.x), y: Math.round(s.guard.y) }, fps: Math.round(window.game.loop.actualFps), seen: window.__controls.seen };
