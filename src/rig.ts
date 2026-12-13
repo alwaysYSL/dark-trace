@@ -21,7 +21,10 @@ export type Vec = { x: number; y: number };
 const HIP = { x: -3, y: 6.5 };       // hip joint, y mirrored per side
 const FOOT_SWING = 21;               // matches the step length in gait.ts
 const FOOT_SPREAD = 7.5;
-const ARM_SWING = 6;                 // free hand forward/back swing
+const ARM_SWING = 5;                 // relaxed hands swing forward/back
+// two-handed flashlight grip in front of the chest (like the original sprite)
+const GRIP_R = { x: 23, y: 3 };
+const GRIP_L = { x: 21.5, y: -2.5 };
 const SWAY = 0.06;
 
 export type Pose = {
@@ -107,18 +110,20 @@ export class CharacterRig {
     });
 
     // arms: hand targets -> two-bone IK
+    // flashlight on: both hands hold it in front; off: relaxed, slightly bent arms swinging with the step
     const swing = ph * ARM_SWING * amp;
     const shL = this.d.arms.L.shoulder, shR = this.d.arms.R.shoulder;
-    const left = pose.leftHand ?? { x: swing - 1, y: shL[1] - 1.5 };
-    const right = pose.flashlightUp ? { x: 20, y: 7 } : { x: -1 - swing, y: shR[1] + 1.5 };
-    const handL = this.solveArm('L', left, bodyRot, place);
+    const relaxed = (sh: number[], sgn: number) => ({ x: 9 + sgn * swing, y: sh[1] + Math.sign(sh[1]) * 3 });
+    const up = pose.flashlightUp;
+    const left = pose.leftHand ?? (up ? GRIP_L : relaxed(shL, 1));
+    const right = up ? GRIP_R : relaxed(shR, -1);
+    this.solveArm('L', left, bodyRot, place);
     const handR = this.solveArm('R', right, bodyRot, place);
 
     if (this.held) {
-      // flashlight points forward when raised, slightly down/outward when lowered
-      place(this.held, handR, bodyRot, pose.flashlightUp ? 0 : 0.35);
+      this.held.setVisible(up);
+      if (up) place(this.held, { x: handR.x, y: handR.y - 1 }, bodyRot, 0);
     }
-    void handL;
 
     place(this.torso, { x: 0, y: 0 }, bodyRot, 0);
     if (this.radio) place(this.radio, { x: -2, y: shL[1] * 0.62 }, bodyRot, -0.25);
@@ -126,31 +131,32 @@ export class CharacterRig {
     place(this.head, { x: hp[0], y: hp[1] }, face + sway * 0.4, 0);
   }
 
-  /** Two-bone IK in local space. Bones shorten (foreshortening) when the hand is close to the shoulder. */
+  /**
+   * Two-bone IK in local space. The forearm + hand keeps its length (so the hand never distorts);
+   * the upper arm shortens down to half its length when the hand is close to the shoulder,
+   * which reads as an arm hanging down when seen from above.
+   */
   private solveArm(side: 'L' | 'R', target: Vec, rot: number, place: (im: Phaser.GameObjects.Image, p: Vec, rot: number, lr: number) => void): Vec {
     const a = this.arm[side], d = a.d;
     const S = { x: d.shoulder[0], y: d.shoulder[1] };
     let tx = target.x - S.x, ty = target.y - S.y;
     let dist = Math.hypot(tx, ty);
-    const reach = d.upperLen + d.lowerLen;
-    const k = Phaser.Math.Clamp(dist / (reach * 0.92), 0.42, 1);
-    const ua = d.upperLen * k, la = d.lowerLen * k;
-    if (dist > (ua + la) * 0.999) { tx *= ((ua + la) * 0.999) / dist; ty *= ((ua + la) * 0.999) / dist; dist = (ua + la) * 0.999; }
+    const la = d.lowerLen;
+    const ua = Phaser.Math.Clamp(dist / 0.9 - la, d.upperLen * 0.5, d.upperLen);
+    const max = (ua + la) * 0.999;
+    if (dist > max) { tx *= max / dist; ty *= max / dist; dist = max; }
     dist = Math.max(dist, Math.abs(ua - la) + 0.01);
     const base = Math.atan2(ty, tx);
-    const cosA = Phaser.Math.Clamp((ua * ua + dist * dist - la * la) / (2 * ua * dist), -1, 1);
-    const off = Math.acos(cosA);
-    // elbow bends outward, away from the body centre line
-    const pick = (sign: number) => base + sign * off;
-    const e1 = Math.sin(pick(1)) * ua + S.y, e2 = Math.sin(pick(-1)) * ua + S.y;
-    const upAng = Math.abs(e1) > Math.abs(e2) ? pick(1) : pick(-1);
+    const off = Math.acos(Phaser.Math.Clamp((ua * ua + dist * dist - la * la) / (2 * ua * dist), -1, 1));
+    // elbow bends outward (away from the centre line)
+    const c1 = base + off, c2 = base - off;
+    const upAng = Math.abs(S.y + Math.sin(c1) * ua) > Math.abs(S.y + Math.sin(c2) * ua) ? c1 : c2;
     const E = { x: S.x + Math.cos(upAng) * ua, y: S.y + Math.sin(upAng) * ua };
     const loAng = Math.atan2(S.y + ty - E.y, S.x + tx - E.x);
     place(a.up, S, rot, upAng - d.upperAngle);
     place(a.lo, E, rot, loAng - d.lowerAngle);
-    // bones are vertical in their images: shorten along image y
-    a.up.setDisplaySize(d.upper.size[0], d.upper.size[1] * k);
-    a.lo.setDisplaySize(d.lower.size[0], d.lower.size[1] * k);
+    // upper arm images run along image y: shorten along y only
+    a.up.setDisplaySize(d.upper.size[0], d.upper.size[1] * (ua / d.upperLen));
     return { x: E.x + Math.cos(loAng) * la, y: E.y + Math.sin(loAng) * la };
   }
 }

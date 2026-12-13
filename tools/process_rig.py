@@ -32,6 +32,7 @@ ALPHA_MIN = 24
 LEG_LENGTH = 30.0    # hip to toe, world units
 BOOT_FRACTION = 0.3  # toe end of the leg image that is the boot
 ITEM_LENGTH = {"I1_flashlight": 16.0, "I2_tin_can": 10.0, "I3_radio": 12.0}
+SHOULDER_INSET = 0.45  # how far inside the torso edge the shoulder joint sits, in upper-arm widths
 PARTS = ["torso", "head", "arm_upper_L", "arm_lower_L", "arm_upper_R", "arm_lower_R"]
 
 
@@ -96,13 +97,21 @@ def build_character(c: str, debug: ImageDraw.ImageDraw, dx: int):
     for s in "LR":
         sh, el, w_up = bone(masks[f"arm_upper_{s}"], torso_c)
         el2, hand_end, w_lo = bone(masks[f"arm_lower_{s}"], el)
-        joints[s] = {"shoulder": sh, "elbow": el, "hand": hand_end - (hand_end - el) / np.linalg.norm(hand_end - el) * w_lo * 0.7}
-        # trim forearm pixels lying behind the elbow (overlap reconstructed under the upper arm)
-        lo = masks[f"arm_lower_{s}"]
-        ys, xs = np.nonzero(lo)
-        d = (joints[s]["hand"] - el) / np.linalg.norm(joints[s]["hand"] - el)
-        behind = ((xs - el[0]) * d[0] + (ys - el[1]) * d[1]) < -w_lo * 0.55
-        lo[ys[behind], xs[behind]] = False
+        d_up = (el - sh) / np.linalg.norm(el - sh)
+        # the visible upper arm starts at the edge of the torso; the real joint sits inside it
+        sh = sh - d_up * w_up * SHOULDER_INSET
+        hand = hand_end - (hand_end - el) / np.linalg.norm(hand_end - el) * w_lo * 0.15
+        joints[s] = {"shoulder": sh, "elbow": el, "hand": hand}
+        # round the elbow: upper-arm pixels past the elbow and forearm pixels behind it
+        # must lie within a circle around the elbow, so the joint looks the same at any bend
+        r = max(w_up, w_lo) * 0.5
+        for part, dirv in ((f"arm_upper_{s}", d_up), (f"arm_lower_{s}", -(hand - el) / np.linalg.norm(hand - el))):
+            m = masks[part]
+            ys, xs = np.nonzero(m)
+            ahead = (xs - el[0]) * dirv[0] + (ys - el[1]) * dirv[1] > 0
+            far = np.hypot(xs - el[0], ys - el[1]) > r
+            cut = ahead & far
+            m[ys[cut], xs[cut]] = False
 
     origin = (joints["L"]["shoulder"] + joints["R"]["shoulder"]) / 2   # shoulder centre
     to_local = lambda p: [round(float((p[0] - origin[0]) * scale), 2), round(float((p[1] - origin[1]) * scale), 2)]

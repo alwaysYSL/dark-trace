@@ -209,8 +209,8 @@ Pemain harus memiliki kontrol yang responsif dan mudah digunakan.
 ### 4.1b Animasi berjalan dan rig karakter
 
 Pemain dan penjaga memakai **rig 2D** (`src/rig.ts`): badan, kepala, lengan atas, lengan bawah + tangan, celana, sepatu, dan barang yang dipegang adalah gambar terpisah dari Nano Banana (layer decomposition, `assets/raw/rig/`). `tools/process_rig.py` menghitung titik bahu, siku, dan tangan secara otomatis dari posisi layer.
-- **Lengan:** IK dua tulang. Pose ditentukan oleh target posisi tangan, jadi pose baru (lempar, ambil barang, sembunyi) cukup ditulis sebagai target tangan. Saat tangan dekat bahu, lengan memendek (foreshortening) seperti lengan yang menggantung dilihat dari atas.
-- **Senter:** dipegang tangan kanan. Senter menyala = diangkat ke depan, mati = diturunkan di samping. Tangan kiri berayun berlawanan dengan kaki.
+- **Lengan:** IK dua tulang. Pose ditentukan oleh target posisi tangan, jadi pose baru (lempar, ambil barang, sembunyi) cukup ditulis sebagai target tangan. Sendi bahu berada di dalam badan. Lengan bawah + tangan tidak pernah direntangkan supaya bentuk tangan tetap utuh. Hanya lengan atas yang memendek (sampai 50%) saat tangan dekat bahu, seperti lengan menggantung dilihat dari atas.
+- **Senter menyala:** dipegang dua tangan di depan dada, mengarah lurus ke depan (seperti sprite asli). **Senter mati:** senter disembunyikan, kedua tangan rileks dan berayun berlawanan dengan kaki.
 - **Kaki:** sepatu tidak pernah direntangkan, celana direntangkan dari pinggul ke tumit, sehingga kaki selalu tersambung ke badan. Kaki belakang tetap lebih dekat dan sebagian besar tertutup ransel.
 - **Penjaga:** sama, ditambah radio kecil di bahu kiri (`I3_radio.png`). Radio ini bisa dipakai untuk animasi meraih radio saat waspada (Phase 2).
 - **Badan:** bergoyang ±3,4° setiap langkah, kepala ikut sedikit.
