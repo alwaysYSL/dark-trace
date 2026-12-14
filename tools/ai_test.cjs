@@ -31,7 +31,7 @@ const server = http.createServer((req, res) => {
     const s = window.game.scene.getScene('Game'), c = window.__controls;
     c.flashlight = o.flash; c.health = 100; c.crouch = !!o.crouch; c.stamina = 100; c.exhausted = false;
     s.noiseRings = [];
-    if (s.hiddenIn) s.leaveWardrobe();
+    if (s.hiddenIn) s.leaveHiding();
     c.bottles = o.bottles ?? 0; s.throwT = -1; c.aim.active = false; c.interact = false;
     Object.assign(s.player, o.player, { vx: 0, vy: 0, kx: 0, ky: 0, immune: 0 });
     const g = s.guard;
@@ -259,21 +259,50 @@ const server = http.createServer((req, res) => {
   check('... the guard goes toward the kitchen', r.gy < 300, r);
 
   // 19. Hidden in a wardrobe the guard didn't see: not noticed, even facing it with the flashlight
-  const ward = await page.evaluate(() => window.game.scene.getScene('Game').mission.wardrobes.map((w) => w.front));
+  const ward = await page.evaluate(() => window.game.scene.getScene('Game').mission.hideSpots.filter((w) => w.kind === 'wardrobe').map((w) => w.front));
   const wb = ward.find((f) => f.x > 700 && f.y > 200 && f.y < 400);   // bedroom wardrobe
   await setup({ flash: true, player: { x: wb.x, y: wb.y, face: 0 }, guard: { x: 690, y: 150, face: -Math.PI / 2 } });
   await wait(150);
   c = await ctl();
   check('in front of a wardrobe: button says SEMBUNYI', c.label === 'SEMBUNYI', c);
-  await press();
+  // the wardrobe rocks a little when the player gets in, then settles
+  const wobble = () => page.evaluate(() => { const s = window.game.scene.getScene('Game'), w = s.mission.hideSpots.find((h) => h.kind === 'wardrobe' && h.front.x > 700 && h.front.y > 200);
+    return { rot: +s.propImgs.get(w.prop).at(-1).rotation.toFixed(4), base: w.prop.rot }; });
+  await page.keyboard.press('KeyE');
+  let maxRock = 0;
+  const t19 = (await state()).clock;
+  for (const w0 = Date.now(); Date.now() - w0 < 20000 && (await state()).clock - t19 < 0.5;) {
+    const wr = await wobble(); maxRock = Math.max(maxRock, Math.abs(wr.rot - wr.base)); await page.waitForTimeout(10);
+  }
+  check('getting in: the wardrobe rocks a little', maxRock > 0.002 && maxRock <= 0.036, { maxRock });
   await page.evaluate(([x, y]) => { const g = window.game.scene.getScene('Game').guard; g.face = Math.atan2(y - g.y, x - g.x); }, [wb.x, wb.y]);
   await wait(1500);
   r = await state(); c = await ctl();
   check('hidden, unseen: the guard looking at the wardrobe notices nothing', c.hidden && r.state === 'patrol' && r.meter === 0, { ...r, ...c });
+  const wr = await wobble();
+  check('... and the wardrobe is still again', wr.rot === wr.base, wr);
+  const vig = await page.evaluate(() => { const v = window.game.scene.getScene('UI').hideVignette; return { visible: v.visible, alpha: +v.alpha.toFixed(2) }; });
+  check('... soft dark edges (vignette image) while hiding', vig.visible && vig.alpha === 1, vig);
   await page.screenshot({ path: path.join(outDir, '22_wardrobe.png') });
   await press();
   c = await ctl();
   check('... KELUAR leaves the wardrobe', !c.hidden, c);
+
+  // 19b. Under the bed (bedroom): SEMBUNYI from the side of the bed, safe when not seen
+  const bed = await page.evaluate(() => window.game.scene.getScene('Game').mission.hideSpots.filter((w) => w.kind === 'bed').map((w) => w.front).find((f) => f.x > 600));
+  await setup({ flash: true, player: { x: bed.x, y: bed.y, face: 0 }, guard: { x: 680, y: 330, face: Math.PI / 2 } });
+  await wait(150);
+  c = await ctl();
+  check('next to the bed: button says SEMBUNYI', c.label === 'SEMBUNYI', c);
+  await press();
+  await page.evaluate(([x, y]) => { const g = window.game.scene.getScene('Game').guard; g.face = Math.atan2(y - g.y, x - g.x); }, [bed.x, bed.y]);
+  await wait(1500);
+  r = await state(); c = await ctl();
+  check('under the bed, unseen: the guard notices nothing', c.hidden && /ranjang/.test(c.msg) && r.state === 'patrol' && r.meter === 0, { ...r, ...c });
+  await page.screenshot({ path: path.join(outDir, '24_bed.png') });
+  await press();
+  c = await ctl();
+  check('... KELUAR comes out from under the bed', !c.hidden, c);
 
   // 20. Seen getting in: the guard comes and pulls the player out
   await setup({ flash: true, player: { x: wb.x, y: wb.y, face: 0 }, guard: { x: wb.x - 160, y: wb.y - 40, face: 0.25 }, state: 'pursuit' });

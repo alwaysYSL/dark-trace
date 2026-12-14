@@ -2,29 +2,30 @@
 // Wardrobes to hide in, glass bottles to pick up and throw, the exit key and the main door.
 // The scene decides what happens (hiding, noise, the objective); this owns the objects and draws them.
 import * as Phaser from 'phaser';
-import { bottleSpots, exitDoor, keySpots, props, rooms, type Rect } from './level';
+import { bottleSpots, exitDoor, keySpots, props, rooms, type Prop, type Rect } from './level';
 import type { Vec } from './nav';
 import { castRay, nearbySegments, type Seg } from './visibility';
 
 export const INTERACT_REACH = 40;       // player centre to the item / the wardrobe's front point (~0.6 C)
 export const THROW_MAX = 384;           // 6 C (GDD 6.1)
 export const MAX_BOTTLES = 2;
-const WARDROBE_STAND = 26;              // the player stands this far in front of the wardrobe's front edge
+const HIDE_STAND = 26;                  // the player stands this far from the wardrobe's door / the bed's side
 const DOOR_REACH = 52;                  // player centre to the middle of the door
 const BOTTLE_LEN = 18;
 const KEY_LEN = 15;
 
-export type Wardrobe = { rect: Rect; front: Vec; out: Vec };
+/** Somewhere to hide (GDD 5.4): in a wardrobe, or under a bed. `front` is where the player gets in. */
+export type HideSpot = { kind: 'wardrobe' | 'bed'; rect: Rect; front: Vec; out: Vec; prop: Prop };
 export type Target =
   | { kind: 'bottle'; i: number }
   | { kind: 'key' }
-  | { kind: 'wardrobe'; w: Wardrobe }
+  | { kind: 'hide'; w: HideSpot }
   | { kind: 'door' };
 
 type Flight = { x0: number; y0: number; x1: number; y1: number; t: number; T: number; H: number; spin: number; wall: boolean; w: number; h: number };
 
 export class Mission {
-  readonly wardrobes: Wardrobe[] = [];
+  readonly hideSpots: HideSpot[] = [];
   readonly bottles: { x: number; y: number; taken: boolean; img: Phaser.GameObjects.Image }[] = [];
   readonly key: { x: number; y: number; room: string; taken: boolean; img: Phaser.GameObjects.Image };
   readonly keyIndex: number;
@@ -35,19 +36,22 @@ export class Mission {
   private bursts: { x: number; y: number; age: number }[] = [];
 
   constructor(private scene: Phaser.Scene, private segs: Seg[], depth: { item: number; flight: number; highlight: number; door: number }, keyIndex: number) {
-    // wardrobes: the front faces into the room (away from the wall it stands against)
+    // Wardrobes: the door faces into the room (away from the wall it stands against).
+    // Beds (headboard against the north wall): the player crawls under from the long side facing the room.
     for (const p of props) {
-      if (p.sprite !== 'E2_wardrobe') continue;
+      const kind = p.sprite === 'E2_wardrobe' ? 'wardrobe' : p.sprite === 'E1_double_bed' ? 'bed' : null;
+      if (!kind) continue;
       const src = scene.textures.get(p.sprite).getSourceImage() as HTMLImageElement;
       const h = (p.w * src.height) / src.width;
       const room = rooms.find((r) => p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h);
-      const down = room ? p.y < room.y + room.h / 2 : true;
-      const out = { x: 0, y: down ? 1 : -1 };
-      this.wardrobes.push({
-        rect: { x: p.x - p.w / 2, y: p.y - h / 2, w: p.w, h },
-        front: { x: p.x, y: p.y + out.y * (h / 2 + WARDROBE_STAND) },
-        out,
-      });
+      const rect = { x: p.x - p.w / 2, y: p.y - h / 2, w: p.w, h };
+      if (kind === 'wardrobe') {
+        const out = { x: 0, y: room && p.y > room.y + room.h / 2 ? -1 : 1 };
+        this.hideSpots.push({ kind, rect, prop: p, out, front: { x: p.x, y: p.y + out.y * (h / 2 + HIDE_STAND) } });
+      } else {
+        const out = { x: room && room.x + room.w / 2 < p.x ? -1 : 1, y: 0 };
+        this.hideSpots.push({ kind, rect, prop: p, out, front: { x: p.x + out.x * (p.w / 2 + HIDE_STAND), y: p.y + h * 0.1 } });
+      }
     }
     this.shardG = scene.add.graphics().setDepth(depth.item - 0.1);
     const bsrc = scene.textures.get('G1_glass_bottle').getSourceImage() as HTMLImageElement;
@@ -101,7 +105,7 @@ export class Mission {
     };
     if (!this.key.taken) consider({ kind: 'key' }, this.key.x, this.key.y, INTERACT_REACH);
     if (bottlesHeld < MAX_BOTTLES) this.bottles.forEach((b, i) => { if (!b.taken) consider({ kind: 'bottle', i }, b.x, b.y, INTERACT_REACH); });
-    for (const w of this.wardrobes) consider({ kind: 'wardrobe', w }, w.front.x, w.front.y, INTERACT_REACH);
+    for (const w of this.hideSpots) consider({ kind: 'hide', w }, w.front.x, w.front.y, INTERACT_REACH);
     const dc = this.doorCentre();
     consider({ kind: 'door' }, dc.x, dc.y, DOOR_REACH);
     return best;
@@ -167,13 +171,13 @@ export class Mission {
    * Overlay above the fog: outline of what the interact button would use, a small glint on items
    * in the player's light, the burst where a bottle broke, the throw aim.
    */
-  draw(target: Target | null, hiddenIn: Wardrobe | null, lit: (x: number, y: number) => boolean, clock: number,
+  draw(target: Target | null, hiddenIn: HideSpot | null, lit: (x: number, y: number) => boolean, clock: number,
     aim: { from: Vec; to: Vec & { wall: boolean } } | null) {
     const g = this.hl.clear();
     const box = (r: Rect, a: number) => g.lineStyle(2.5, 0x5f93a8, a).strokeRoundedRect(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 7);
     if (hiddenIn) box(hiddenIn.rect, 0.9);
     else if (target) {
-      if (target.kind === 'wardrobe') box(target.w.rect, 0.85);
+      if (target.kind === 'hide') box(target.w.rect, 0.85);
       if (target.kind === 'door') box(exitDoor, 0.85);
       if (target.kind === 'key') g.lineStyle(2.5, 0x5f93a8, 0.85).strokeCircle(this.key.x, this.key.y, 14);
       if (target.kind === 'bottle') { const b = this.bottles[target.i]; g.lineStyle(2.5, 0x5f93a8, 0.85).strokeCircle(b.x, b.y, 15); }

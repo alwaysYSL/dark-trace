@@ -368,6 +368,8 @@ Perpindahan state [USULAN Phase 2]:
 - **Di balik barang (setelah playtest 2B).** Jongkok di samping barang rendah (≤ 14 u dari tepinya: kardus, peti, sofa, kasur, meja dapur, meja TV, bak mandi, lemari, meja makan) membuat barang itu menghalangi pandangan penjaga ke pemain, juga di dalam sorotan senternya, selama barang itu ada di antara penjaga dan pemain. Penjaga yang sudah dekat (≤ 1 C antar tepi badan) bisa melihat dari atas barang. Cahaya senter pemain tetap bisa terlihat. Barang yang sedang melindungi diberi garis biru tipis.
 - **Bayangan adalah tempat sembunyi utama.** Senter mati + jongkok di area gelap: penjaga hanya bisa melihat pemain dari 64 u (1 C), kecuali sorotan senternya mengenai pemain. Pemain harus membaca arah sorotan penjaga dan menghindarinya.
 - **Lemari (`E2_wardrobe`) untuk memutus pengejaran.** Apartemen punya 4 lemari. Dekat pintu lemari (≤ 40 u dari titik di depan pintunya), tombol Interact menjadi **SEMBUNYI** dan lemari diberi garis biru. Di dalam lemari pemain tidak terlihat, tidak bisa berjalan, senter mati otomatis, layar digelapkan dengan vignette, dan pemain hanya melihat radius dekat di depan pintu lemari. Tombol berubah menjadi **KELUAR**.
+- **Ranjang (`E1_double_bed`, setelah playtest 2C).** 2 ranjang (kamar tidur dan kamar tidur 2). Pemain masuk ke kolong dari sisi panjang ranjang yang menghadap ke ruangan, dengan tombol SEMBUNYI yang sama. Aturannya sama dengan lemari.
+- Saat pemain masuk atau keluar, lemari bergoyang tipis (maksimal 2°, teredam dalam 0,8 detik). Ranjang bergoyang lebih kecil (0,7°). Vignette saat bersembunyi berupa satu gradien halus yang muncul dan hilang dalam 0,25 detik.
 - Kalau penjaga **melihat** pemain masuk lemari (penjaga melihat pemain dan meter ≥ 35, atau sedang Pursuit dan melihat pemain), penjaga datang, membuka lemari dan menarik pemain keluar: tertangkap seperti biasa (5.3). Kalau tidak, pemain aman, juga saat penjaga menghadap lemari dengan senternya. Penjaga yang sedang Search tidak memeriksa lemari secara acak di Phase 2. [2C: diimplementasikan]
 
 ### 5.5 Umpan balik ke pemain [USULAN Phase 2]
@@ -381,6 +383,7 @@ Mockup: `docs/mockups/mockup_v4_sheet.png` (frame game asli + overlay usulan, di
   - Terang dan terlihatnya penjaga dihitung dari lima titik badannya (tengah dan empat di sekelilingnya), jadi ia masuk ke cahaya, dan muncul dari balik sudut, secara bertahap.
   - Di dalam cahaya pemain penjaga terlihat jelas. Di balik dinding hanya jejak kaki.
   - Penjaga digambar di atas fog. Seberapa terlihat ditentukan aturan di atas.
+- **Highlight depan tubuh (setelah playtest 2C).** Selama senter dipegang terangkat, pemain dan penjaga mendapat cahaya hangat tipis di tangan yang memegang senter dan di tepi depan bahu dan kepala, seolah terkena pantulan cahaya senternya sendiri. Highlight ini tidak ikut digelapkan pada siluet penjaga, jadi tangan dan senter penjaga sedikit terbaca di gelap. Preview: `docs/playtest/25_front_highlight.png` (baris atas tanpa, baris bawah dengan).
 - **Sorotan senter penjaga terlihat menembus fog**, selama lantai yang disinari berada di garis pandang pemain (tidak tembus dinding). Senter penjaga dan senter pemain digambar dengan cara yang sama: lantai yang disinari terlihat (masker cahaya, memudar ke ujung sorotan) dan diberi cahaya hangat lembut. Senter penjaga tidak membuka peta: hanya cahaya pemain yang tercatat sebagai Explored. Ditambah jejak kaki (Bagian 3.5), ini alat utama untuk membaca posisi penjaga di gelap.
 - **Ikon di atas kepala penjaga.** Ikon mengikuti penjaga hanya selama pemain melihat penjaga, penjaga melihat pemain, atau penjaga sedang mengejar. Penjaga yang tidak terlihat hanya menampilkan ikonnya 1,5 detik di tempat ia berada saat statusnya berubah (pemain mendengar reaksinya), jadi ikon tidak melacak penjaga menembus dinding:
   - "?" kuning yang terisi sesuai meter (Suspicious / Investigating)
@@ -753,6 +756,10 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
     - ✔ Kunci dan pintu keluar: teks objektif di atas layar, quick slot botol dan kunci, pintu terkunci tanpa kunci ("Pintu terkunci"), checkpoint di titik kunci (kunci tetap dibawa setelah health habis), layar **BERHASIL KELUAR** dengan waktu, jumlah tertangkap dan tombol MAIN LAGI.
     - ✔ Tombol AKSI di HUD (label berubah: AMBIL / SEMBUNYI / KELUAR / KABUR) dan tombol LEMPAR di atasnya.
     - ✔ Uji otomatis: ditambah 7 skenario 2C (ambil botol, lempar dan penjaga menyelidiki, lemari tanpa terlihat, lemari terlihat lalu ditarik keluar, pintu terkunci, checkpoint kunci, misi selesai). Semua tunggu di uji juga dibatasi waktu nyata, karena jam game berhenti setelah misi selesai.
+  - Penyesuaian setelah playtest 2C:
+    - Performa: label tombol AKSI dan LEMPAR, ikon penjaga dan ikon tepi layar memanggil `setColor` setiap frame. Phaser menggambar ulang teks dan mengunggah teksturnya ke GPU setiap kali, walaupun warnanya sama. Sekarang warna hanya diganti kalau berubah (`src/text.ts`), dan label FPS diperbarui 2× per detik. Unggahan tekstur turun dari ±3,8 ke ±0,03 per frame, dan waktu JS per frame kembali ke level sebelum 2C.
+    - Vignette lemari tanpa garis-garis, lemari bergoyang, ranjang sebagai tempat sembunyi (5.4), highlight depan tubuh (5.5).
+    - Uji otomatis jadi 53 pemeriksaan (ditambah: lemari bergoyang lalu diam, vignette, sembunyi di kolong ranjang).
 - Ditunda: environmental detection, penjaga yang mengenali umpan berulang, tipe musuh lain, kaleng/radio sebagai barang lempar.
 
 **Phase 3 — Survival System**
