@@ -30,6 +30,10 @@ const HANG_IN = 1.2;                 // wrist moves slightly in toward the body 
 const HANG_ELBOW_FOLLOW = 0.45;      // the elbow moves this fraction of the wrist offset
 // At the ends of the swing the hand rises toward the camera, so from above it looks bigger
 // (like the hands holding the flashlight). Height ~ 1 - cos(angle), i.e. ~ swing^2.
+// Base size of the hanging fist. The relaxed reference draws it at ~7% of the torso width; a real
+// fist seen from above is ~9 cm deep (hand breadth) vs ~48 cm shoulders, i.e. ~17%, and the
+// flashlight-grip hands are already ~7 units. 1.0 = relaxed-pose size.
+const HAND_SIZE = 1.4;
 const HAND_LIFT_FWD = 0.24;          // hand scale +24% at the front of the swing
 const HAND_LIFT_BACK = 0.1;          // +10% at the back (the hand rises less behind the body)
 const FOREARM_LIFT = 0.45;           // forearm widens by this fraction of the hand lift (wrist end rises)
@@ -165,6 +169,7 @@ export class CharacterRig {
     const E = { x: E0.x + dx * HANG_ELBOW_FOLLOW, y: E0.y + dy * HANG_ELBOW_FOLLOW };
     const W = { x: W0.x + dx, y: W0.y + dy };
     const lift = 1 + HAND_LIFT_FWD * f * f + HAND_LIFT_BACK * b * b;
+    const hs = HAND_SIZE * lift;
     const ang = (a: Vec, c: Vec) => Math.atan2(c.y - a.y, c.x - a.x);
     const len = (a: Vec, c: Vec) => Math.hypot(c.x - a.x, c.y - a.y);
 
@@ -177,7 +182,7 @@ export class CharacterRig {
     im.lo.setDisplaySize(h.lower.size[0] * len(E, W) / len(E0, W0), h.lower.size[1] * (1 + (lift - 1) * FOREARM_LIFT));
 
     place(im.hand, W, rot, loRot);
-    im.hand.setDisplaySize(h.hand.size[0] * lift, h.hand.size[1] * lift);
+    im.hand.setDisplaySize(h.hand.size[0] * hs, h.hand.size[1] * hs);
   }
 
   /**
