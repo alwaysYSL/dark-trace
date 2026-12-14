@@ -214,7 +214,7 @@ Pemain dan penjaga memakai **rig 2D** (`src/rig.ts`): badan, kepala, lengan atas
 - **Kaki:** sepatu tidak pernah direntangkan, celana direntangkan dari pinggul ke tumit, sehingga kaki selalu tersambung ke badan. Kaki belakang tetap lebih dekat dan sebagian besar tertutup ransel. Tiap kaki bergerak dalam dua tahap: menapak (bergerak mundur dengan laju tetap saat badan melewatinya), lalu mengayun cepat ke depan. Kaki melangkah searah gerakan, bukan arah hadap, jadi jalan menyamping dan mundur terbaca benar (jangkauan langkah menyamping 40% dari langkah maju).
 - **Penjaga:** sama, ditambah radio kecil di bahu kiri (`I3_radio.png`). Radio ini bisa dipakai untuk animasi meraih radio saat waspada (Phase 2).
 - **Badan:** bahu berputar ±6,3° setiap langkah (kepala ikut 40%), badan bergeser 1,2 unit ke sisi kaki yang menapak dan membesar-mengecil 1,5% mengikuti langkah.
-- **Jongkok:** dalam 0,15 detik badan sedikit mengecil (−5%, kepala −8%, karena lebih jauh dari kamera), kepala dan bahu condong 2,5 unit ke depan, langkah 35% lebih pendek dan kaki sedikit maju (lutut ditekuk).
+- **Jongkok** (dibuat ulang setelah playtest 2B, karena dari atas hampir tidak terlihat): dalam 0,15 detik lutut maju dan melebar ke depan badan (lutut di 22 u depan, ±12 u ke samping), jadi celana yang memendek dan sepatu terlihat di kiri-kanan kepala. Badan condong 3 u ke depan dan mengecil 8%, kepala turun masuk ke bahu (−15%, maju 5 u), tangan kosong bertumpu di depan dekat lutut dan hanya bergerak sedikit, bayangan lebih kecil dan lebih pekat, dan seluruh badan sedikit lebih gelap (−22%) karena lebih rendah. Varian tanpa gelap (A) tetap ada di `src/rig.ts` (`CROUCH_STYLES`). Perbandingan: `docs/playtest/18_crouch_styles.png` (dibuat dengan `tools/crouch_preview.cjs`).
 - **Diam:** karakter tidak membeku. Ia bernapas (±4 detik per napas, badan ±1,5%, lengan menggantung ikut bergerak 0,3 unit), kepala bergerak sedikit (±1,7°) dan berat badan berpindah pelan ke kiri-kanan (±0,7 unit).
 - **Berbelok:** kepala dan arah senter langsung mengikuti arah hadap, badan menyusul (tertinggal paling banyak 20°), kaki paling akhir (paling banyak 43°). Saat berdiri, kaki tetap menapak selama arah hadap berubah kurang dari ±26°. Lebih dari itu kaki melangkah kecil di tempat.
 - **Ritme:** panjang langkah bertambah dengan kecepatan (34 unit + 0,18 × kecepatan): ±56 unit (0,9 C, 2,2 langkah/detik) untuk penjaga dan 70 unit (1,1 C, 2,9 langkah/detik) untuk pemain. Fase langkah dihitung dari jarak yang benar-benar ditempuh, sehingga animasi berhenti saat menabrak dinding dan melambat saat joystick hanya didorong sedikit. Saat berhenti, langkah diselesaikan dulu sampai kedua kaki merapat.
@@ -229,13 +229,13 @@ Nilai awal dalam unit dunia (C = 64 unit, Bagian 3.1). Ini target untuk prototip
 
 | Parameter | Nilai awal | Catatan |
 |---|---|---|
-| Jalan (pemain) | 200 u/s (±3,1 C/s) | Sudah dipakai di Phase 1 |
-| Jongkok | 100 u/s | Toggle. Suara dan jarak terlihat di gelap mengecil (Bagian 5.1) |
-| Sprint | 300 u/s | Dorong joystick melewati ring luar |
+| Jalan (pemain) | 130 u/s (±2 C/s) | Analog: joystick yang digeser sedikit berjalan sangat pelan. Diturunkan dari 200 setelah playtest 2B (ruangan ±2,8 detik) |
+| Jongkok | 70 u/s | Toggle. Kecepatan **dikunci** ke 70 mulai dorongan joystick 55%, jadi tidak perlu menggeser pelan-pelan. Suara lebih kecil, jarak terlihat di gelap mengecil, dan bisa bersembunyi di balik barang (Bagian 5.4) |
+| Sprint | 210 u/s | Dorong joystick melewati ring luar |
 | Jalan mundur / menyamping dari arah hadap | 80% kecepatan | Hanya saat geseran "melihat sekitar" dipakai. Mengintip sambil mundur tetap berisiko |
-| Penjaga patroli | 120 u/s | Sudah dipakai di Phase 1 |
-| Penjaga investigasi / mencari | 150 u/s | |
-| Penjaga mengejar | 220 u/s | Sedikit lebih cepat dari jalan, lebih lambat dari sprint. Tanpa sprint pemain akan tersusul |
+| Penjaga patroli | 85 u/s | |
+| Penjaga investigasi / mencari | 105 u/s | |
+| Penjaga mengejar | 160 u/s | Lebih cepat dari jalan, lebih lambat dari sprint. Tanpa sprint pemain akan tersusul |
 | Stamina | 100 | Hanya untuk sprint |
 | Sprint drain | 20/detik | ±5 detik sprint penuh |
 | Stamina recovery | 14/detik | Mulai 0,8 detik setelah berhenti sprint. Jongkok tidak mengurangi recovery |
@@ -251,7 +251,7 @@ Orientasi landscape, dua jempol.
 | Gerak | **Fixed joystick** di kiri bawah (diubah dari floating setelah playtest Phase 1). Sentuhan dihitung kalau dimulai di dekat ring (1,6× radius) atau di zona kiri bawah, dan arahnya selalu diukur dari pusat ring |
 | Melihat sekitar | **Geser di separuh kanan layar** (di luar tombol). Karakter menghadap ke arah geseran, jadi senter ikut berputar, dan kamera bergeser hingga ±2,2 C ke arah itu untuk mengintip. Lepas jari: arah hadap kembali mengikuti gerak dan kamera kembali ke karakter. Bisa dipakai sambil berjalan |
 | Sprint | Dorong joystick melewati ring luar. Tidak perlu tombol |
-| Crouch | Tombol toggle |
+| Crouch | Tombol toggle JONGKOK (keyboard: C). Mengunci kecepatan ke kecepatan jongkok, dan di samping barang rendah membuat pemain tersembunyi (Bagian 5.4) |
 | Interact | Tombol terbesar, kontekstual (Open Door / Hide / Loot / Use). Aksi panjang seperti lockpick memakai *hold* |
 | Throw | Tekan lalu seret dari tombol untuk membidik (garis lintasan tampil), lepas untuk melempar, seret kembali ke tombol untuk batal |
 | Flashlight | Tombol toggle kecil |
@@ -305,16 +305,19 @@ Setiap tindakan menghasilkan nilai suara.
 
 Nilai awal (jarak dengar dalam jalur, bukan garis lurus) [USULAN Phase 2]:
 
-| Suara | Jarak | Reaksi penjaga |
+| Suara | Jarak | Tambahan meter penjaga per langkah |
 |---|---|---|
-| Langkah jongkok | 1,5 C (96 u) | Investigating |
-| Langkah jalan | 4 C (256 u) | Investigating |
-| Langkah sprint | 8 C (512 u) | Investigating, langsung menuju sumber |
-| Botol pecah | 10 C (640 u) | Investigating ke titik pecah |
+| Langkah jongkok | 1 C (64 u) × kecepatan/70 | +10 |
+| Langkah jalan | 3,5 C (224 u) × kecepatan/130 | +20 |
+| Jalan sangat pelan (< 30% kecepatan jalan) | tidak ada langkah, senyap | 0 |
+| Langkah sprint | 8 C (512 u) | +60 |
+| Botol pecah | 10 C (640 u) | (2C) |
 
 - Jenis lantai mengubah suara langkah: karpet dan permadani ×0,6, ubin (dapur, laundry, kamar mandi) ×1,2, kayu ×1,0.
-- Suara langkah dibuat setiap kaki menapak. Langkah jalan dan jongkok membuat penjaga Suspicious (menoleh ke sumber suara, lalu Investigating). Langkah sprint langsung membuat penjaga Investigating. Saat mengejar, penjaga yang tidak melihat pemain mengikuti suara langkah.
-- Jarak jalur dihitung di grid navigasi yang sama dengan pathfinding penjaga. Jejak kaki penjaga (Bagian 3.5) ikut memakai jarak jalur.
+- **Meter pendengaran** (setelah playtest 2B): setiap langkah yang sampai ke penjaga menambah meter deteksi (×2 kalau jaraknya ≤ 1,5 C), paling tinggi 70, jadi suara saja tidak pernah memicu pengejaran. Meter < 35: penjaga hanya berhenti dan menoleh ke suara selama 1,1 detik. ≥ 35: Suspicious. ≥ 50: Investigating. Jadi satu langkah jalan hanya membuat penjaga menoleh, 2–3 langkah beruntun membuatnya datang memeriksa, dan satu langkah sprint langsung membuatnya datang. Saat mengejar, penjaga yang tidak melihat pemain mengikuti suara langkah.
+- Jalan sangat pelan tetap senyap (seperti sebelumnya), tapi lambat (< 39 u/s). Jongkok 70 u/s dengan suara 64 u lebih senyap dari jalan di kecepatan yang sama (121 u), dan hanya jongkok yang bisa bersembunyi di balik barang.
+- **Aturan sama untuk langkah penjaga:** pemain mendengar langkah penjaga dengan cara yang sama: jarak jalur × faktor lantai, 3,5 C saat penjaga berjalan dan 8 C saat berlari mengejar. Jejak kaki hanya muncul untuk langkah yang terdengar.
+- Jarak jalur dihitung di grid navigasi yang sama dengan pathfinding penjaga.
 
 Musuh menyelidiki sumber suara sesuai kemampuan pendengarannya. Jarak suara dihitung berdasarkan jalur yang bisa dilalui (pathfinding), bukan garis lurus, sehingga suara tidak "tembus" dinding.
 
@@ -361,6 +364,7 @@ Perpindahan state [USULAN Phase 2]:
 
 ### 5.4 Bersembunyi [USULAN Phase 2]
 
+- **Di balik barang (setelah playtest 2B).** Jongkok di samping barang rendah (≤ 14 u dari tepinya: kardus, peti, sofa, kasur, meja dapur, meja TV, bak mandi, lemari, meja makan) membuat barang itu menghalangi pandangan penjaga ke pemain, juga di dalam sorotan senternya, selama barang itu ada di antara penjaga dan pemain. Penjaga yang sudah dekat (≤ 1 C antar tepi badan) bisa melihat dari atas barang. Cahaya senter pemain tetap bisa terlihat. Barang yang sedang melindungi diberi garis biru tipis.
 - **Bayangan adalah tempat sembunyi utama.** Senter mati + jongkok di area gelap: penjaga hanya bisa melihat pemain dari 64 u (1 C), kecuali sorotan senternya mengenai pemain. Pemain harus membaca arah sorotan penjaga dan menghindarinya.
 - **Lemari (`E2_wardrobe`) untuk memutus pengejaran.** Apartemen punya 5 lemari. Dekat pintu lemari (≤ 0,8 C), tombol Interact menjadi **SEMBUNYI**. Di dalam lemari pemain tidak terlihat, senter mati otomatis, dan pemain hanya melihat radius dekat di depan pintu lemari. Tekan lagi untuk keluar.
 - Kalau penjaga **melihat** pemain masuk lemari (penjaga punya LOS ke pemain dan meter ≥ 35 saat itu), penjaga membuka lemari dan pemain tertangkap. Kalau tidak, pemain aman. Penjaga yang sedang Search tidak memeriksa lemari secara acak di Phase 2.
@@ -369,6 +373,11 @@ Perpindahan state [USULAN Phase 2]:
 
 Stealth hanya adil kalau pemain bisa membaca apa yang diketahui penjaga.
 Mockup: `docs/mockups/mockup_v4_sheet.png` (frame game asli + overlay usulan, dibuat dengan `tools/render_mockup_v4.cjs`).
+- **Penjaga tanpa senter pemain (setelah playtest 2B, opsi A).** Penjaga membawa senter menyala, jadi ia tidak sepenuhnya gelap:
+  - Kilau lampu senternya selalu terlihat selama ada di garis pandang pemain, lebih terang dan lebih besar kalau senter itu mengarah ke pemain.
+  - Dalam 4 C di garis pandang pemain, penjaga terlihat sebagai siluet gelap kebiruan (55%).
+  - Di dalam cahaya pemain penjaga terlihat jelas. Di balik dinding hanya jejak kaki.
+  - Penjaga digambar di atas fog. Seberapa terlihat ditentukan aturan di atas.
 - **Sorotan senter penjaga terlihat menembus fog**, selama lantai yang disinari berada di garis pandang pemain (tidak tembus dinding). Senter penjaga dan senter pemain digambar dengan cara yang sama: lantai yang disinari terlihat (masker cahaya, memudar ke ujung sorotan) dan diberi cahaya hangat lembut. Area yang pernah disinari senter penjaga di depan mata pemain ikut tercatat sebagai Explored. Ditambah jejak kaki (Bagian 3.5), ini alat utama untuk membaca posisi penjaga di gelap.
 - **Ikon di atas kepala penjaga**, tetap tampil walaupun penjaga ada di dalam fog:
   - "?" kuning yang terisi sesuai meter (Suspicious / Investigating)
@@ -719,11 +728,12 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
   - Status 2B:
     - ✔ Jongkok (tombol JONGKOK / C), sprint (dorong joystick melewati 1,25× ring / Shift), stamina dengan bar di HUD, penalti 80% saat berjalan mundur atau menyamping sambil melihat sekitar.
     - ✔ Suara langkah dengan jarak jalur dan faktor lantai. Penjaga mendengar (`Guard.hear`). Lingkaran suara di sekitar pemain.
-    - ✔ Jejak kaki penjaga memakai jarak jalur (dihitung ulang setiap 0,25 detik).
+    - ✔ Jejak kaki penjaga memakai jarak jalur.
     - ✔ Dua pintu baru di sisi timur. Kasur dan lampu kamar tidur serta satu peti di gudang SE digeser supaya pintunya bisa dilewati.
     - ✔ Senter penjaga dan pemain disamakan (lihat 5.5).
     - ✔ Uji otomatis: `tools/ai_test.cjs` sekarang 13 skenario (ditambah: suara jalan terdengar, jongkok tidak, tembok menghalangi suara, sprint terdengar lebih jauh, stamina habis).
     - Belum: suara membuka pintu (belum ada pintu), barang jatuh (2C: botol).
+  - Penyesuaian setelah playtest 2B: kecepatan diturunkan ±35%, joystick tetap analog, jongkok mengunci kecepatan + bersembunyi di balik barang, meter pendengaran, langkah penjaga dengan aturan yang sama, siluet dan kilau lampu penjaga, pose jongkok baru. Uji otomatis jadi 19 skenario (ditambah: satu langkah hanya menoleh, jalan sangat pelan senyap, sembunyi di balik peti, siluet dan kilau lampu).
 - **2C: Sembunyi, pengalihan, tujuan**
   - Lemari (5.4) dan botol (6.1).
   - **Objektif minimal (dimajukan dari MVP):** kunci di 1 dari 3 titik acak (gudang NW, laundry, gudang SE), lalu keluar lewat pintu utama di ujung utara koridor. Mengambil kunci membuat checkpoint baru.

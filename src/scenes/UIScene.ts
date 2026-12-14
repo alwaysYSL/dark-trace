@@ -55,7 +55,7 @@ export class UIScene extends Phaser.Scene {
     this.edgeIcon = this.add.graphics();
     this.edgeText = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: '800', color: '#c9a14a' }).setOrigin(0.5).setVisible(false);
     this.message = this.add.text(0, 0, '', { fontFamily: 'sans-serif', fontStyle: 'bold', color: TEXT, stroke: '#000000', strokeThickness: 5 }).setOrigin(0.5).setAlpha(0);
-    this.hint = this.add.text(0, 0, 'Prototipe Phase 2B · kiri: gerak (dorong melewati ring: sprint) · kanan: geser untuk melihat · WASD + mouse · Shift: sprint · C: jongkok · F: senter', { fontFamily: 'sans-serif', color: 'rgba(216,212,200,0.55)' }).setOrigin(0, 1);
+    this.hint = this.add.text(0, 0, 'Prototipe Phase 2B · kiri: gerak (geser sedikit: pelan, melewati ring: sprint) · kanan: geser untuk melihat · WASD + mouse · Shift: sprint · C: jongkok (di balik barang: sembunyi) · F: senter', { fontFamily: 'sans-serif', color: 'rgba(216,212,200,0.55)' }).setOrigin(0, 1);
     this.fps = this.add.text(0, 0, '', { fontFamily: 'monospace', color: 'rgba(216,212,200,0.55)' }).setOrigin(1, 1);
     this.fullBtn = this.add.text(0, 0, '⛶', { fontFamily: 'sans-serif', color: TEXT }).setOrigin(1, 0).setInteractive({ useHandCursor: true });
     this.fullBtn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, () => this.scale.toggleFullscreen());

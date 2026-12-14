@@ -115,10 +115,13 @@ const server = http.createServer((req, res) => {
   // ---- Phase 2B: sound (path distance), crouch, sprint, stamina
   const walk = async (o, keys, ms) => { await setup(o); await page.waitForTimeout(300); await hold(keys, ms); await page.waitForTimeout(400); return state(); };
   // guard in the living room facing east (the player is behind it, out of sight), player in the corridor
-  const corridor = { flash: false, player: { x: 180, y: 470, face: -Math.PI / 2 }, guard: { x: 330, y: 300, face: 0 } };
+  const corridor = { flash: false, player: { x: 180, y: 430, face: -Math.PI / 2 }, guard: { x: 330, y: 300, face: 0 } };
 
-  // 9. Walking in the corridor ~200 u of path from the guard (through the living room door): heard
-  r = await walk(corridor, ['KeyW'], 700);
+  // 9. One quiet step only makes the guard turn its head; a few in a row make it suspicious
+  await setup(corridor);
+  r = await page.evaluate(() => { const g = window.game.scene.getScene('Game').guard; g.hear({ x: 180, y: 430 }, 20, 200); return { state: g.state, meter: Math.round(g.meter) }; });
+  check('one walking step heard: only a glance (still patrolling, meter 20)', r.state === 'patrol' && r.meter === 20, r);
+  r = await walk(corridor, ['KeyW'], 3000);
   check('walking ~200 u of path away: heard (suspicious / investigating)', ['suspicious', 'investigating'].includes(r.state), r);
 
   // 10. The same walk crouched (96 u): not heard
@@ -131,9 +134,9 @@ const server = http.createServer((req, res) => {
 
   // 12. Further down the corridor (~330 u of path): walking not heard, sprinting heard -> straight to investigating
   const far = { flash: false, player: { x: 180, y: 640, face: -Math.PI / 2 }, guard: { x: 330, y: 300, face: 0 } };
-  r = await walk(far, ['KeyW'], 500);
+  r = await walk(far, ['KeyW'], 900);
   check('~330 u of path, walking: not heard', r.state === 'patrol', r);
-  r = await walk(far, ['ShiftLeft', 'KeyW'], 500);
+  r = await walk(far, ['ShiftLeft', 'KeyW'], 900);
   check('~330 u of path, sprinting: heard, investigating', r.state === 'investigating', r);
 
   // 13. Sprint drains stamina (~5 s from full), then the player is back to walking speed
@@ -144,6 +147,37 @@ const server = http.createServer((req, res) => {
   const st = await page.evaluate(() => ({ stamina: Math.round(window.__controls.stamina), exhausted: window.__controls.exhausted, sprinting: window.__controls.sprinting }));
   await page.keyboard.up('KeyS'); await page.keyboard.up('ShiftLeft');
   check('stamina runs out: exhausted, not sprinting', st.exhausted && !st.sprinting, st);
+
+  // 14. A very slow walk (joystick pushed 25%) plants no steps: silent
+  await setup(corridor);
+  await page.evaluate(() => { window.__controls.joyY = -0.25; });
+  await page.waitForTimeout(1800);
+  r = await page.evaluate(() => { const s = window.game.scene.getScene('Game'); window.__controls.joyY = 0; return { state: s.guard.state, rings: s.noiseRings.length, y: Math.round(s.player.y) }; });
+  check('very slow walk: no footstep sounds, not heard', r.state === 'patrol' && r.rings === 0 && r.y < 425, r);
+
+  // 15. Crouched behind a crate, in the guard's beam: hidden. Standing at the same spot: seen.
+  const crate = { flash: false, player: { x: 650, y: 545, face: -Math.PI / 2 }, guard: { x: 650, y: 700, face: -Math.PI / 2 } };
+  await setup({ ...crate, crouch: true });
+  await page.waitForTimeout(1500);
+  r = await state();
+  check('crouched behind a crate, in the beam: hidden', r.state === 'patrol' && r.meter === 0, r);
+  await page.screenshot({ path: path.join(outDir, '19_cover.png') });
+  await setup(crate);
+  r = await waitFor(['suspicious', 'pursuit'], 2);
+  check('standing at the same spot: seen', r.after !== null, r);
+
+  // 16. Without the flashlight: a dark silhouette of the guard within 4 C in the line of sight, nothing further away
+  const sil = async (gy) => {
+    await setup({ flash: false, player: { x: 180, y: 640, face: Math.PI / 2 }, guard: { x: 180, y: gy, face: -Math.PI / 2 } });
+    await page.evaluate(() => { window.game.scene.getScene('Game').guard.frozen = true; });
+    await page.waitForTimeout(800);
+    return page.evaluate(() => { const s = window.game.scene.getScene('Game'); return { alpha: +s.guard.alpha.toFixed(2), glare: s.glare.visible }; });
+  };
+  r = await sil(440);
+  check('guard 200 u away in the dark: silhouette (alpha ~0.55) and lamp', Math.abs(r.alpha - 0.55) < 0.08 && r.glare, r);
+  await page.screenshot({ path: path.join(outDir, '20_silhouette.png') });
+  r = await sil(240);
+  check('guard 400 u away: no silhouette, lamp still seen', r.alpha < 0.05 && r.glare, r);
 
   console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'no page errors');
   console.log(failed ? `${failed} check(s) failed` : 'all checks passed');

@@ -71,4 +71,17 @@ export function pointInPolygon(pts: number[], x: number, y: number): boolean {
   return inside;
 }
 
+/** Does the segment a-b pass through the rectangle (Liang-Barsky clipping)? */
+export function segmentHitsRect(ax: number, ay: number, bx: number, by: number, r: Rect): boolean {
+  const dx = bx - ax, dy = by - ay;
+  let t0 = 0, t1 = 1;
+  const clip = (p: number, q: number) => {
+    if (Math.abs(p) < 1e-9) return q >= 0;
+    const t = q / p;
+    if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; } else { if (t < t0) return false; if (t < t1) t1 = t; }
+    return true;
+  };
+  return clip(-dx, ax - r.x) && clip(dx, r.x + r.w - ax) && clip(-dy, ay - r.y) && clip(dy, r.y + r.h - ay) && t0 <= t1;
+}
+
 export { angleDiff };

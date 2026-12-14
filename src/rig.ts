@@ -84,13 +84,31 @@ export type Pose = {
   crouch?: boolean;
 };
 
-// crouch: seen from above the body is lower (a little smaller) and leans forward, the steps are short
+// Crouch, seen from above: the knees come forward and apart, so the shortened legs and the boots show
+// ahead of the torso on both sides of the head; the back bends forward and the head sinks into the
+// shoulders (further from the camera: smaller); the empty hands rest forward near the knees; the body
+// is close to the floor, so its shadow is smaller and darker. Steps are short.
+export type CrouchStyle = {
+  knee: Vec;          // knee position (y mirrored per side)
+  step: number;       // knee forward/back while walking
+  body: number;       // torso scale loss
+  head: number;       // head scale loss
+  lean: number;       // shoulders forward
+  headLean: number;   // head forward (into the shoulders)
+  hands: number;      // empty hands: swing position (0 = hanging, 1 = front of the swing)
+  dim: number;        // darken the body (lower, further from the light): 0 = none
+};
+export const CROUCH_STYLES: Record<'A' | 'B', CrouchStyle> = {
+  // A: sneaking, knees forward, close to the body
+  A: { knee: { x: 22, y: 12 }, step: 4, body: 0.08, head: 0.15, lean: 3, headLean: 5, hands: 1, dim: 0 },
+  // B: the same pose, and the whole body a little darker (lower, further from the light)
+  B: { knee: { x: 22, y: 12 }, step: 4, body: 0.08, head: 0.15, lean: 3, headLean: 5, hands: 1, dim: 0.22 },
+};
 const CROUCH_TIME = 0.15;            // s to crouch / stand up
-const CROUCH_BODY = 0.05;            // torso scale -5%
-const CROUCH_HEAD = 0.08;            // head scale -8%
-const CROUCH_LEAN = 2.5;             // head and shoulders forward, units
-const CROUCH_REACH = 0.35;           // steps 35% shorter
-const CROUCH_FEET = 3;               // feet a bit forward (bent knees)
+const CROUCH_SHADOW = 0.85;          // shadow size while crouched
+let crouchStyle: CrouchStyle = CROUCH_STYLES.B;
+/** previews: switch the crouch style */
+export function setCrouchStyle(k: 'A' | 'B') { crouchStyle = CROUCH_STYLES[k]; }
 
 export class CharacterRig {
   readonly images: Phaser.GameObjects.Image[] = [];
@@ -114,6 +132,10 @@ export class CharacterRig {
   private turnAmp = 0;
   private raise = 1;                 // 0 = empty hands at the sides, 1 = flashlight grip
   private crouchK = 0;               // 0 = standing, 1 = crouched (eased)
+  private tint = 0xffffff;
+  private shade = 1;                 // 1 = lit, 0 = dark silhouette (setShade)
+  /** world position of the lamp at the tip of the held flashlight (null while it is lowered) */
+  lamp: Vec | null = null;
   /** how far each arm is moved out from its measured joint so it lines up with the shoulder tip (signed, local y) */
   private hangOut: Record<'L' | 'R', number>;
   private armOut: Record<'L' | 'R', number>;
@@ -165,6 +187,9 @@ export class CharacterRig {
     ctx.fillStyle = g; ctx.fillRect(0, 0, 64, 64); t.refresh();
     return key;
   }
+
+  /** 1 = lit normally, 0 = dark silhouette (applied on the next update) */
+  setShade(k: number) { this.shade = clamp(k, 0, 1); }
 
   setAlpha(a: number) {
     this.alpha = a;
@@ -230,19 +255,31 @@ export class CharacterRig {
     // the upper body shifts sideways over the planted foot (walking) or with a slow weight shift (standing)
     const lat = -Math.cos(g.phase) * LEAN * amp + Math.sin(t * 0.45) * IDLE_SHIFT * idle;
     const placeLeg = frame(x, y, legRot);
-    const placeBody = frame(x - Math.sin(this.torsoRot) * lat, y + Math.cos(this.torsoRot) * lat, bodyRot);
+    const cs = crouchStyle, fw = cs.lean * ck;   // crouched: the whole upper body leans forward
+    // tint: darker when crouched (style B) and toward a cold dark silhouette when unlit (setShade)
+    const lit = 1 - cs.dim * ck, shd = this.shade;
+    const ch = (dark: number) => Math.round(255 * lit * (dark + (1 - dark) * shd));
+    const tint = (ch(0.42) << 16) | (ch(0.46) << 8) | ch(0.55);
+    if (tint !== this.tint) { this.tint = tint; for (const im of this.images) im.setTint(tint); }
+    const placeBody = frame(x - Math.sin(this.torsoRot) * lat + Math.cos(this.torsoRot) * fw, y + Math.cos(this.torsoRot) * lat + Math.sin(this.torsoRot) * fw, bodyRot);
 
-    this.shadow.setPosition(x + 3, y + 4).setDisplaySize(46, 50).setRotation(legRot);
+    const sh = 1 - (1 - CROUCH_SHADOW) * ck;
+    this.shadow.setPosition(x + 3 - ck, y + 4 - ck).setDisplaySize(46 * sh, 50 * sh).setRotation(legRot)
+      .setAlpha(this.alpha * (0.42 + 0.2 * ck));
 
     // legs: boot at the foot (never stretched), trousers stretched from hip to heel.
     // The feet step along the direction of travel, which is not always the facing (strafing, backing up).
     const rel = wrap((pose.moveDir ?? face) - legRot), ca = Math.cos(rel), sa = Math.sin(rel);
-    const reach = (STRAFE_REACH + (1 - STRAFE_REACH) * Math.abs(ca)) * (1 - CROUCH_REACH * ck);
+    const reach = STRAFE_REACH + (1 - STRAFE_REACH) * Math.abs(ca);
     const bootRot = BOOT_TURN * Math.sin(2 * rel) * amp;
     [-1, 1].forEach((side, i) => {
-      const f = footForward(g, side) * reach + side * Math.sin(this.turnPhase) * TURN_STEP * this.turnAmp + CROUCH_FEET * ck;
+      const f = footForward(g, side) * reach + side * Math.sin(this.turnPhase) * TURN_STEP * this.turnAmp;
       const half = this.d.boot.length * 0.45;
-      const heel = { x: ca * f - Math.cos(bootRot) * half, y: side * FOOT_SPREAD + sa * f - Math.sin(bootRot) * half };
+      const stand = { x: ca * f - Math.cos(bootRot) * half, y: side * FOOT_SPREAD + sa * f - Math.sin(bootRot) * half };
+      // crouched: the trousers end at the knee and the boot (toe forward) covers the cut end
+      const kf = (footForward(g, side) / 24) * cs.step;
+      const knee = { x: cs.knee.x + ca * kf, y: side * cs.knee.y + sa * kf * 0.5 };
+      const heel = { x: stand.x + (knee.x - stand.x) * ck, y: stand.y + (knee.y - stand.y) * ck };
       const hip = { x: HIP.x, y: side * HIP.y };
       const v = { x: heel.x - hip.x, y: heel.y - hip.y };
       const len = Math.max(3, Math.hypot(v.x, v.y));
@@ -268,23 +305,28 @@ export class CharacterRig {
       };
       this.solveArm('L', target('L', pose.leftHand ?? GRIP_L), placeBody);
       const handR = this.solveArm('R', target('R', GRIP_R), placeBody);
-      if (this.held) placeBody(this.held, { x: handR.x + ac * HELD_FWD + as, y: handR.y + as * HELD_FWD - ac }, aim);
-    }
+      if (this.held) {
+        placeBody(this.held, { x: handR.x + ac * HELD_FWD + as, y: handR.y + as * HELD_FWD - ac }, aim);
+        const it = this.held, len = it.displayWidth * (1 - it.originX);
+        this.lamp = { x: it.x + Math.cos(it.rotation) * len, y: it.y + Math.sin(it.rotation) * len };
+      }
+    } else this.lamp = null;
     if (this.raise < 0.75) {
       (['L', 'R'] as const).forEach((side, i) => {
-        // swing: +1 = front of the swing, -1 = back; opposite to the leg on that side
-        const sw = (i ? -1 : 1) * ph * amp;
+        // swing: +1 = front of the swing, -1 = back; opposite to the leg on that side.
+        // Crouched: the hands rest forward near the knees and only move a little.
+        const sw = (i ? -1 : 1) * ph * amp * (1 - 0.8 * ck) + cs.hands * ck;
         this.hangArm(side, sw, breath * BREATH_ARM, placeBody);
       });
     }
 
-    const scale = (1 + BOB * ph2 * amp + BREATH * breath) * (1 - CROUCH_BODY * ck);
-    const ts = this.d.parts.torso.size, hs = this.d.parts.head.size, hk = (1 + BOB * 0.6 * ph2 * amp) * (1 - CROUCH_HEAD * ck);
-    placeBody(this.torso, { x: CROUCH_LEAN * 0.4 * ck, y: 0 }, 0);
+    const scale = (1 + BOB * ph2 * amp + BREATH * breath) * (1 - cs.body * ck);
+    const ts = this.d.parts.torso.size, hs = this.d.parts.head.size, hk = (1 + BOB * 0.6 * ph2 * amp) * (1 - cs.head * ck);
+    placeBody(this.torso, { x: 0, y: 0 }, 0);
     this.torso.setDisplaySize(ts[0] * scale, ts[1] * scale);
     if (this.radio) placeBody(this.radio, { x: -2, y: this.d.arms.L.shoulder[1] * 0.62 }, -0.25);
     const hp = this.d.parts.head.pos;
-    placeBody(this.head, { x: hp[0] + CROUCH_LEAN * ck, y: hp[1] }, face + sway * 0.4 + HEAD_LOOK * Math.sin(t * 0.7) * idle - bodyRot);
+    placeBody(this.head, { x: hp[0] + (cs.headLean - cs.lean) * ck, y: hp[1] }, face + sway * 0.4 + HEAD_LOOK * Math.sin(t * 0.7) * idle - bodyRot);
     this.head.setDisplaySize(hs[0] * hk, hs[1] * hk);
   }
 
