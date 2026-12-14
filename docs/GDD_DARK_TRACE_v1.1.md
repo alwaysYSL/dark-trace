@@ -222,20 +222,24 @@ Pemain dan penjaga memakai **rig 2D** (`src/rig.ts`): badan, kepala, lengan atas
 
 Pratinjau pose: `docs/playtest/10_rig_preview.png` (baris 1: senter diangkat, baris 2: senter diturunkan, baris 3: penjaga; 8 fase langkah per baris).
 
-### 4.2 Movement Parameters
+### 4.2 Movement Parameters [USULAN Phase 2]
 
-Angka berikut adalah target awal untuk prototipe, bukan hasil pengujian.
+Nilai awal dalam unit dunia (C = 64 unit, Bagian 3.1). Ini target untuk prototipe Phase 2, bukan hasil pengujian.
 
-| Parameter | Nilai awal |
-|---|---|
-| Normal speed | 3.0 m/s |
-| Sneak speed | 1.5 m/s |
-| Sprint speed | 4.8 m/s |
-| Stamina | 100 |
-| Sprint drain | 20/detik |
-| Stamina recovery | 12/detik |
+| Parameter | Nilai awal | Catatan |
+|---|---|---|
+| Jalan (pemain) | 200 u/s (±3,1 C/s) | Sudah dipakai di Phase 1 |
+| Jongkok | 100 u/s | Toggle. Suara dan jarak terlihat di gelap mengecil (Bagian 5.1) |
+| Sprint | 300 u/s | Dorong joystick melewati ring luar |
+| Jalan mundur / menyamping dari arah hadap | 80% kecepatan | Hanya saat geseran "melihat sekitar" dipakai. Mengintip sambil mundur tetap berisiko |
+| Penjaga patroli | 120 u/s | Sudah dipakai di Phase 1 |
+| Penjaga investigasi / mencari | 150 u/s | |
+| Penjaga mengejar | 220 u/s | Sedikit lebih cepat dari jalan, lebih lambat dari sprint. Tanpa sprint pemain akan tersusul |
+| Stamina | 100 | Hanya untuk sprint |
+| Sprint drain | 20/detik | ±5 detik sprint penuh |
+| Stamina recovery | 14/detik | Mulai 0,8 detik setelah berhenti sprint. Jongkok tidak mengurangi recovery |
 
-Nilai perlu disesuaikan berdasarkan ukuran ruangan, durasi misi, dan kenyamanan kontrol.
+Stamina dimajukan dari Phase 3 karena tanpa stamina sprint tidak ada batasnya dan pengejaran tidak punya ketegangan.
 
 ### 4.3 Skema Kontrol [USULAN]
 
@@ -267,15 +271,23 @@ Ini sistem inti yang harus terasa adil dan dapat dipelajari pemain.
 
 Musuh mendeteksi pemain melalui tiga faktor utama.
 
-**A. Visual Detection**
+**A. Visual Detection: cahaya adalah aturannya** [USULAN Phase 2]
 
-Musuh memiliki:
-- Jarak pandang.
-- Sudut penglihatan.
-- Kondisi pencahayaan (pemain dengan senter menyala lebih mudah terlihat).
-- Penghalang visual (dinding, dihitung dengan *line of sight*).
+Kegelapan adalah pilar DARK TRACE, jadi deteksi visual ditentukan oleh **cahaya**, bukan hanya kerucut pandang. Penjaga selalu membawa senter menyala.
 
-Deteksi visual tidak instan. Meter deteksi terisi selama pemain berada di kerucut pandang musuh. Kecepatannya bergantung pada jarak, crouch, dan senter.
+| Kondisi pemain | Penjaga bisa melihat sampai | Laju meter (per detik) |
+|---|---|---|
+| Di dalam **sorotan senter penjaga** (±0,3 rad × 340 u) | 340 u (5,3 C) | 150 dekat (≤ 2 C), turun ke 60 di ujung sorotan |
+| Di kerucut pandang penjaga (±0,9 rad) di luar sorotan, **senter pemain menyala** | 300 u | 70 |
+| Di kerucut pandang, di luar sorotan, **senter mati** (gelap) | 96 u (1,5 C), jongkok 64 u (1 C) | 45 |
+| Di arah mana pun (termasuk di belakang penjaga) | 40 u (±0,6 C) | Langsung Suspicious |
+
+- Semua kondisi butuh *line of sight* (dinding menghalangi, furnitur tidak).
+- Jongkok mengalikan laju meter ×0,6.
+- **Sorotan senter pemain terlihat penjaga.** Kalau ujung sorotan senter pemain (cahaya yang mengenai dinding atau lantai) berada di kerucut pandang penjaga dalam jarak 400 u dan terlihat (LOS), penjaga menjadi Suspicious dan menoleh ke arah sumber cahaya, walaupun pemain sendiri di luar pandangan. Ini yang membuat menyalakan senter benar-benar berisiko.
+- **Meter deteksi** 0–100 per penjaga. Turun 25/detik setelah 0,6 detik tidak melihat pemain.
+  - **35** → Suspicious: penjaga berhenti dan menoleh ke titik yang dilihatnya.
+  - **100** → Pursuit.
 
 **B. Sound Detection**
 
@@ -289,6 +301,18 @@ Setiap tindakan menghasilkan nilai suara.
 | Membuka pintu | Sedang |
 | Menjatuhkan benda | Tinggi |
 | Memecahkan kaca | Sangat tinggi |
+
+Nilai awal (jarak dengar dalam jalur, bukan garis lurus) [USULAN Phase 2]:
+
+| Suara | Jarak | Reaksi penjaga |
+|---|---|---|
+| Langkah jongkok | 1,5 C (96 u) | Investigating |
+| Langkah jalan | 4 C (256 u) | Investigating |
+| Langkah sprint | 8 C (512 u) | Investigating, langsung menuju sumber |
+| Botol pecah | 10 C (640 u) | Investigating ke titik pecah |
+
+- Opsional di 2B: jenis lantai mengubah suara langkah. Karpet ×0,6, ubin ×1,2, kayu ×1,0.
+- Jarak jalur dihitung di grid navigasi yang sama dengan pathfinding penjaga. Jejak kaki penjaga (Bagian 3.5) ikut memakai jarak jalur.
 
 Musuh menyelidiki sumber suara sesuai kemampuan pendengarannya. Jarak suara dihitung berdasarkan jalur yang bisa dilalui (pathfinding), bukan garis lurus, sehingga suara tidak "tembus" dinding.
 
@@ -315,14 +339,42 @@ Ini mekanik lanjutan setelah sistem stealth dasar selesai.
 
 Catatan desain: musuh tidak boleh langsung mengetahui posisi pemain setelah kehilangan pandangan. Ini penting agar stealth tetap adil.
 
+Perpindahan state [USULAN Phase 2]:
+- **Patrol → Suspicious:** meter ≥ 35, pemain dirasakan dari jarak dekat, atau penjaga melihat sorotan senter pemain. Penjaga berhenti dan menoleh selama 2,5 detik.
+- **Suspicious → Investigating:** meter turun ke 0, tapi penjaga sempat melihat sesuatu (meter pernah ≥ 50) atau mendengar suara. Penjaga berjalan ke titik itu (150 u/s), melihat sekeliling 3 detik, lalu kembali patroli.
+- **→ Pursuit:** meter 100. Penjaga mengejar ke posisi pemain yang **terlihat terakhir** (220 u/s), bukan posisi asli pemain.
+- **Pursuit → Search:** pemain tidak terlihat selama 2 detik. Penjaga ke posisi terakhir, lalu memeriksa 3 titik acak dalam radius jalur 4 C selama ±12 detik.
+- **Search → Alert → Patrol:** penjaga kembali ke rute, tapi selama 30 detik laju meter ×1,3 dan penjaga lebih sering berhenti untuk melihat sekeliling.
+- Animasi: saat Suspicious penjaga meraih radio di bahu (rig, Bagian 4.1b).
+
 ### 5.3 Tertangkap & Konsekuensi [DIKUNCI]
 
 - Pemain **tidak bisa melawan** (Bagian 18, keputusan 1).
+- Nilai awal [USULAN Phase 2]: health 100. Tertangkap = jarak ≤ 34 u saat Pursuit. Pemain terdorong 60 u menjauh, penjaga tertegun 0,8 detik, pemain kebal 1,5 detik.
 - Saat penjaga dalam state Pursuit menjangkau pemain, pemain **tertangkap**: health berkurang (nilai awal: 35), pemain terdorong lepas, lalu mendapat jeda singkat tanpa bisa tertangkap lagi (sekitar 1,5 detik) untuk kabur.
 - Penjaga tetap di state Pursuit. Jika pemain berhasil memutus garis pandang dan bersembunyi, penjaga masuk ke Search.
 - **Health 0** → pemain kembali ke **checkpoint terakhir**.
 - Checkpoint dibuat setiap kali objektif selesai, ditambah satu di awal misi.
 - Tertangkap dan kembali ke checkpoint mengurangi rating misi.
+
+### 5.4 Bersembunyi [USULAN Phase 2]
+
+- **Bayangan adalah tempat sembunyi utama.** Senter mati + jongkok di area gelap: penjaga hanya bisa melihat pemain dari 64 u (1 C), kecuali sorotan senternya mengenai pemain. Pemain harus membaca arah sorotan penjaga dan menghindarinya.
+- **Lemari (`E2_wardrobe`) untuk memutus pengejaran.** Apartemen punya 5 lemari. Dekat pintu lemari (≤ 0,8 C), tombol Interact menjadi **SEMBUNYI**. Di dalam lemari pemain tidak terlihat, senter mati otomatis, dan pemain hanya melihat radius dekat di depan pintu lemari. Tekan lagi untuk keluar.
+- Kalau penjaga **melihat** pemain masuk lemari (penjaga punya LOS ke pemain dan meter ≥ 35 saat itu), penjaga membuka lemari dan pemain tertangkap. Kalau tidak, pemain aman. Penjaga yang sedang Search tidak memeriksa lemari secara acak di Phase 2.
+
+### 5.5 Umpan balik ke pemain [USULAN Phase 2]
+
+Stealth hanya adil kalau pemain bisa membaca apa yang diketahui penjaga.
+Mockup: `docs/mockups/mockup_v4_sheet.png` (frame game asli + overlay usulan, dibuat dengan `tools/render_mockup_v4.cjs`).
+- **Sorotan senter penjaga terlihat menembus fog**, selama lantai yang disinari berada di garis pandang pemain (tidak tembus dinding). Ditambah jejak kaki (Bagian 3.5), ini alat utama untuk membaca posisi penjaga di gelap.
+- **Ikon di atas kepala penjaga**, tetap tampil walaupun penjaga ada di dalam fog:
+  - "?" kuning yang terisi sesuai meter (Suspicious / Investigating)
+  - "!" merah (Pursuit)
+  - "?" abu-abu (Search / Alert)
+- Kalau penjaga di luar layar dan meternya > 0, ikon yang sama muncul di tepi layar ke arah penjaga.
+- Panah merah di samping karakter (Phase 1) tetap menunjuk ke penjaga yang sedang melihat pemain.
+- **Lingkaran suara:** setiap langkah, lingkaran tipis seukuran jarak suara muncul dan memudar di sekitar pemain. Jongkok hampir tidak terlihat, sprint jelas terlihat.
 
 ---
 
@@ -336,6 +388,12 @@ Sistem pengalihan perhatian akan menjadi fitur khas DARK TRACE.
 - **Tin Can**: pengalihan perhatian sederhana.
 - **Portable Radio**: menghasilkan suara selama durasi tertentu.
 - **Noise Maker**: menghasilkan suara otomatis di area target.
+
+Phase 2 hanya memakai **botol kaca** (`G1_glass_bottle`) [USULAN]:
+- 2 botol tergeletak di apartemen, diambil dengan Interact (**AMBIL**), dan disimpan di 1 quick slot (maksimal 2).
+- Tekan lalu seret dari tombol **LEMPAR** untuk membidik. Garis lintasan dan lingkaran titik jatuh tampil, jarak maksimal 6 C (384 u). Lepas untuk melempar, seret kembali ke tombol untuk batal.
+- Animasi lempar memakai IK rig: tangan kanan ke belakang bahu (0,15 detik), lalu ayun ke depan dan lepas (0,12 detik).
+- Botol melambung di atas furnitur, berhenti dan pecah kalau mengenai dinding. Botol pecah menimbulkan suara 10 C (Bagian 5.1 B), lalu pecahan kaca tetap ada sebagai tanda.
 
 ### 6.2 Environmental Distraction
 
@@ -531,6 +589,8 @@ Ukuran acuan pada layar 1280×720 (dari review mockup v3, HUD 1,25× lebih besar
 | Quick slot | ±65 × 65 px |
 | Teks HUD | 14–19 px |
 
+Phase 2 memakai tata letak mockup v3 tanpa perubahan posisi. Tambahannya (ikon penjaga, ikon di tepi layar, busur sprint di joystick, bidikan LEMPAR, sorotan lemari dan tombol SEMBUNYI) ada di `docs/mockups/mockup_v4_sheet.png`.
+
 Tombol diskalakan dari sudut layar masing-masing, sehingga posisinya tetap menempel di tepi pada rasio layar apa pun.
 
 Tombol aksi kontekstual: dekat pintu, Interact menjadi **Open Door**. Dekat lemari, tombol yang sama menjadi **Hide**. Ini mengurangi jumlah tombol dan membuat UI lebih bersih.
@@ -636,14 +696,21 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
 - ✔ Deteksi visual sederhana: jika pemain masuk vision cone dan tidak terhalang dinding, muncul tanda "TERLIHAT!" dan panah merah di samping karakter yang menunjuk ke penjaga. Belum ada reaksi penjaga (Phase 2).
 - ✔ Tambahan dari Bagian 3.5: jejak kaki penjaga muncul saat penjaga tidak terlihat tapi berada dalam jangkauan dengar (6 C). Untuk sementara jarak dihitung garis lurus. Jarak berdasarkan jalur menyusul bersama sound detection di Phase 2.
 
-**Phase 2 — Stealth Mechanics**
-- Meter deteksi visual.
-- Sound detection.
-- Enemy investigation dan search.
-- Crouch dan sprint.
-- Hiding spots.
-- Distraction item (botol).
-- Aturan tertangkap + checkpoint.
+**Phase 2 — Stealth Mechanics** (dipecah jadi 3 PR, disepakati setelah review mekanik)
+- **2A: Penjaga bereaksi**
+  - Aturan cahaya (Bagian 5.1 A), meter deteksi, state penjaga (5.2).
+  - Grid navigasi + pathfinding A*.
+  - Tertangkap + health + checkpoint di awal level (5.3).
+  - Umpan balik: sorotan penjaga menembus fog dan ikon penjaga (5.5).
+- **2B: Suara dan gerak**
+  - Suara dengan jarak jalur (5.1 B).
+  - Jongkok, sprint + stamina, penalti jalan mundur (4.2).
+  - Lingkaran suara (5.5).
+  - **Jalur memutar di level:** saat ini hanya ada satu putaran (koridor–dapur–ruang tamu), dan 7 ruangan lain buntu. Usul: tambah pintu laundry–kamar tidur dan kamar tidur–gudang SE, sehingga sisi timur punya putaran sendiri dan ada putaran besar lewat ruang kerja. Sisi barat tetap buntu (tempat sembunyi, tapi berisiko).
+- **2C: Sembunyi, pengalihan, tujuan**
+  - Lemari (5.4) dan botol (6.1).
+  - **Objektif minimal (dimajukan dari MVP):** kunci di 1 dari 3 titik acak (gudang NW, laundry, gudang SE), lalu keluar lewat pintu utama di ujung utara koridor. Mengambil kunci membuat checkpoint baru.
+- Ditunda: environmental detection, penjaga yang mengenali umpan berulang, tipe musuh lain, kaleng/radio sebagai barang lempar.
 
 **Phase 3 — Survival System**
 - Health, stamina, battery.
