@@ -43,8 +43,15 @@ const COVER_SPRITES = new Set(['F1_cardboard_box', 'F2_wooden_crate', 'B1_sofa_3
   'C1_kitchen_counter', 'C2_dining_set', 'B5_tv_stand', 'D1_bathtub', 'E2_wardrobe']);
 const COVER_REACH = 14;               // player edge to cover edge
 // seeing the guard without the flashlight (GDD 5.5): a dark silhouette nearby, the lamp of its flashlight
-const SILHOUETTE_RANGE = 256;         // 4 C, in the player's line of sight: the silhouette is gone from here
-const SILHOUETTE_FULL = 0.7;          // ... and fully there up to this fraction of the range
+// The guard is seen wherever the player has a line of sight to it, whichever way the player faces: lit
+// in the player's light, otherwise a dark silhouette with a faint cold halo so it stands out from the fog.
+// Only walls hide it. When it goes out of sight, a faint ghost stays where it was last seen for a while.
+const HALO_SIZE = 120;                // diameter of the halo behind the silhouette
+const HALO_ALPHA = 0.5;
+const GHOST_LIFE = 4;                 // s the last-seen ghost stays
+const GHOST_FADE = 1.5;               // ... fading out over the last part of it
+const GHOST_ALPHA = 0.38;
+const SEEN_ALPHA = 0.5;               // guard visibility from which it counts as seen (ghost, footprints)
 const VISIBILITY_TAU = 0.06;          // s: how fast the guard fades in / out and gets lit
 // the guard's body is sampled at its centre and four points around it, so it comes into the light, and
 // around a corner, gradually instead of all at once
@@ -73,7 +80,7 @@ const FOG_SCALE = 0.5;
 const EXPLORED_REVEAL = 0.5;          // how much an explored area is uncovered (0..1)
 
 // the guard is drawn above the fog: how much of it shows is decided by its alpha (light / silhouette)
-const D = { floor: 0, prop: 10, warm: 25, fog: 30, guard: 32, trace: 35, wall: 40, player: 45, glare: 49, marker: 50 };
+const D = { floor: 0, prop: 10, warm: 25, fog: 30, halo: 31, ghost: 31.5, guard: 32, trace: 35, wall: 40, player: 45, glare: 49, marker: 50 };
 
 type Footprint = { x: number; y: number; dir: number; age: number; heard: boolean };
 
@@ -118,6 +125,9 @@ export class GameScene extends Phaser.Scene {
   private guardLit = 0;                  // 0 = dark silhouette, 1 = fully in the player's light
   private iconPing = { x: 0, y: 0, t: 0, kind: '' };
   private iconAlpha = 0;
+  private halo!: Phaser.GameObjects.Image;
+  private ghostRig!: CharacterRig;
+  private ghost = { t: 0, seen: false, x: 0, y: 0, face: 0, phase: 0, amp: 0, reach: 0 };
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private clock = 0;
 
@@ -163,6 +173,10 @@ export class GameScene extends Phaser.Scene {
     // characters: 2D rigs (src/rig.ts)
     this.playerRig = new CharacterRig(this, 'P', D.player, { item: 'I1_flashlight' });
     this.guardRig = new CharacterRig(this, 'G', D.guard, { item: 'I1_flashlight', radio: true });
+    this.ghostRig = new CharacterRig(this, 'G', D.ghost, { item: 'I1_flashlight', radio: true });
+    this.ghostRig.setShade(0);
+    this.ghostRig.setAlpha(0);
+    this.halo = this.add.image(0, 0, this.makeHaloTexture()).setDepth(D.halo).setDisplaySize(HALO_SIZE, HALO_SIZE).setAlpha(0);
     this.icon = this.add.graphics().setDepth(D.marker);
     this.iconText = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: '800', fontSize: '22px', color: '#c9a14a' })
       .setOrigin(0.5).setDepth(D.marker + 0.1).setVisible(false).setResolution(2);
@@ -241,6 +255,17 @@ export class GameScene extends Phaser.Scene {
     g.addColorStop(1, 'rgba(0,0,0,0.7)');
     ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
     tex.refresh();
+    return key;
+  }
+
+  /** Soft cold glow behind the guard's silhouette, so it reads against the dark fog. */
+  private makeHaloTexture(): string {
+    const key = 'guardHalo', n = 96;
+    if (this.textures.exists(key)) return key;
+    const t = this.textures.createCanvas(key, n, n)!, ctx = t.getContext();
+    const g = ctx.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
+    g.addColorStop(0, 'rgba(120,150,190,0.55)'); g.addColorStop(0.45, 'rgba(110,140,180,0.3)'); g.addColorStop(1, 'rgba(100,130,170,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, n, n); t.refresh();
     return key;
   }
 
@@ -404,6 +429,7 @@ export class GameScene extends Phaser.Scene {
     this.noiseRings = [];
     p.gait = newGait();
     this.guard.reset();
+    this.ghost.t = 0; this.ghost.seen = false;
     this.footprints = [];
     controls.health = 100;
     this.camTarget.x = p.x; this.camTarget.y = p.y;
@@ -528,8 +554,8 @@ export class GameScene extends Phaser.Scene {
   private updateDetection(dt: number) {
     const p = this.player, g = this.guard;
     // How much of the guard the player sees, and how much of it is in the player's light. Lit: the
-    // guard as it is. In the line of sight but not lit: a dark, opaque silhouette that fades out with
-    // distance (its own lamp lights it a little). The lamp itself is seen from anywhere in the line of sight.
+    // guard as it is. In the line of sight but not lit: a dark, opaque silhouette with a faint halo, at
+    // any distance and whichever way the player faces. Behind a wall: hidden (ghost, footprints).
     const dist = Math.hypot(g.x - p.x, g.y - p.y);
     let seen = 0, lit = 0;
     if (dist < SIGHT_RANGE) for (const [sx, sy] of GUARD_SAMPLES) {
@@ -538,11 +564,11 @@ export class GameScene extends Phaser.Scene {
       seen++;
       if (this.inLight(x, y)) lit++;
     }
-    const n = GUARD_SAMPLES.length, far = SILHOUETTE_RANGE + GUARD_RADIUS, full = SILHOUETTE_RANGE * SILHOUETTE_FULL;
-    const silhouette = (seen / n) * (1 - Phaser.Math.SmoothStep(dist, full, far));
-    const k = 1 - Math.exp(-dt / VISIBILITY_TAU);
-    g.alpha += (Math.max(silhouette, Math.min(1, (lit / n) * 2)) - g.alpha) * k;
+    const n = GUARD_SAMPLES.length, k = 1 - Math.exp(-dt / VISIBILITY_TAU);
+    g.alpha += (seen / n - g.alpha) * k;
     this.guardLit += (lit / n - this.guardLit) * k;
+    this.halo.setPosition(g.x, g.y).setAlpha(HALO_ALPHA * g.alpha * (1 - this.guardLit));
+    this.updateGhost(dt);
     this.updateGlare();
     controls.seen = g.perception.sees;
     controls.pursuit = g.state === 'pursuit';
@@ -560,6 +586,19 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** Last-seen ghost: when the guard goes out of sight, a faint copy stays where the player last saw it. */
+  private updateGhost(dt: number) {
+    const g = this.guard, gh = this.ghost;
+    if (g.alpha >= SEEN_ALPHA) {
+      Object.assign(gh, { t: 0, seen: true, x: g.x, y: g.y, face: g.face, phase: g.gait.phase, amp: g.gait.amp, reach: g.gait.reach });
+    } else if (gh.seen) {
+      gh.seen = false; gh.t = GHOST_LIFE;
+      this.ghostRig.update(gh.x, gh.y, gh.face, { gait: { phase: gh.phase, amp: gh.amp, reach: gh.reach, step: 0 }, flashlightUp: true });
+    }
+    gh.t = Math.max(0, gh.t - dt);
+    this.ghostRig.setAlpha(GHOST_ALPHA * Math.min(1, gh.t / GHOST_FADE, (GHOST_LIFE - gh.t) / 0.2) * (1 - g.alpha));
+  }
+
   /** The lamp of the guard's flashlight: brighter (and bigger) when it points at the player. */
   private updateGlare() {
     const p = this.player, g = this.guard, lamp = this.guardRig.lamp;
@@ -573,10 +612,12 @@ export class GameScene extends Phaser.Scene {
 
   private updateCharacters(dt = 0) {
     const p = this.player, g = this.guard;
-    this.playerRig.update(p.x, p.y, p.face, { gait: p.gait, flashlightUp: controls.flashlight, moveDir: p.moveDir, dt, crouch: controls.crouch });
+    this.playerRig.update(p.x, p.y, p.face, { gait: p.gait, flashlightUp: controls.flashlight, moveDir: p.moveDir, dt, crouch: controls.crouch,
+      run: (Math.hypot(p.vx, p.vy) - WALK_SPEED) / (SPRINT_SPEED - WALK_SPEED) });
     // blink while the player can't be caught again
     this.playerRig.setAlpha(p.immune > 0 && Math.sin(this.clock * 30) > 0 ? 0.55 : 1);
-    this.guardRig.update(g.x, g.y, g.face, { gait: g.gait, flashlightUp: true, dt });
+    this.guardRig.update(g.x, g.y, g.face, { gait: g.gait, flashlightUp: true, dt,
+      run: (g.speed - GUARD.speed.investigate) / (GUARD.speed.pursuit - GUARD.speed.investigate) });
     this.guardRig.setAlpha(g.alpha);
     // silhouette: dark when it is not in the player's light
     this.guardRig.setShade(this.guardLit);
@@ -637,7 +678,7 @@ export class GameScene extends Phaser.Scene {
     for (const r of this.coverNear()) tg.lineStyle(2, 0x5f93a8, 0.55).strokeRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 6);
 
     // footprints of the guard's steps the player heard, while the guard is not clearly visible
-    if (g.alpha >= 0.5) return;
+    if (g.alpha >= SEEN_ALPHA) return;
     for (const f of this.footprints) {
       if (!f.heard) continue;
       const a = 0.85 * (1 - f.age / FOOTPRINT_LIFE);

@@ -29,6 +29,17 @@ const BOB = 0.015;                   // torso/head scale pulse, biggest when the
 const GRIP_BOB = 0.8;                // the flashlight grip moves this far forward/back with each step
 const BOOT_TURN = 0.5;               // boots turn this far toward the travel direction when moving diagonally
 const STRAFE_REACH = 0.4;            // foot reach when moving sideways, as a fraction of the forward reach
+// running (Pose.run): the upper body leans forward over the legs, the shoulders twist more, the body bobs
+// more, empty hands pump, and a flashlight grip is pulled in toward the chest and swings with the steps
+const RUN_TAU = 0.15;                // s: easing into and out of the running pose
+const RUN_LEAN = 3.5;                // the upper body is this far ahead of the hips
+const RUN_HEAD = 1.5;                // ... and the head this much further
+const RUN_SWAY = 0.8;                // extra shoulder counter-rotation, as a fraction of SWAY
+const RUN_BOB = 1.5;                 // extra bob, as a fraction of BOB
+const RUN_SWING = 0.8;               // extra swing of the empty hands
+const RUN_GRIP_BOB = 2.2;            // extra forward/back movement of the flashlight grip with each step
+const RUN_GRIP_SWAY = 1.8;           // the grip swings this far sideways with each step
+const RUN_GRIP_IN = 3;               // the grip is held this much closer to the chest
 // standing: breathing, small head movement, slow weight shift
 const BREATH = 0.015;                // torso scale change over a breath
 const BREATH_RATE = 1.6;             // rad/s (~4 s per breath)
@@ -83,6 +94,8 @@ export type Pose = {
   dt?: number;
   /** crouching (GDD 4.1): lower and leaning forward, shorter steps */
   crouch?: boolean;
+  /** 0 = walking, 1 = running flat out (sprint, pursuit) */
+  run?: number;
 };
 
 // Crouch, seen from above. The body is pitched forward: the shoulders and the head move forward, the hips
@@ -135,6 +148,7 @@ export class CharacterRig {
   private raise = 1;                 // 0 = empty hands at the sides, 1 = flashlight grip
   private crouchK = 0;               // 0 = standing, 1 = crouched
   private ck = 0;                    // ... eased
+  private runK = 0;                  // 0 = walking, 1 = running (eased Pose.run)
   private tint = 0xffffff;
   private shade = 1;                 // 1 = lit, 0 = dark silhouette (setShade)
   /** world position of the lamp at the tip of the held flashlight (null while it is lowered) */
@@ -252,6 +266,9 @@ export class CharacterRig {
     const cr = pose.crouch ?? false;
     this.crouchK = this.ready && dt > 0 ? clamp(this.crouchK + (cr ? 1 : -1) * dt / CROUCH_TIME, 0, 1) : cr ? 1 : 0;
     const ck = (this.ck = this.crouchK * this.crouchK * (3 - 2 * this.crouchK));
+    const rt = clamp(pose.run ?? 0, 0, 1);
+    this.runK = this.ready && dt > 0 ? this.runK + (rt - this.runK) * (1 - Math.exp(-dt / RUN_TAU)) : rt;
+    const run = this.runK * (1 - ck);
     // crouched, the gait amplitude is lower (slower); the crouch walk uses its own, full from crouch speed
     const C = CROUCH, camp = clamp(amp / C.gaitAmp, 0, 1), wamp = amp + (camp - amp) * ck;
     this.ready = true;
@@ -260,16 +277,16 @@ export class CharacterRig {
       const c = Math.cos(rot), s = Math.sin(rot);
       return (im, p, localRot) => im.setPosition(ox + p.x * c - p.y * s, oy + p.x * s + p.y * c).setRotation(rot + localRot);
     };
-    const sway = ph * SWAY * wamp;
+    const sway = ph * SWAY * wamp * (1 + RUN_SWAY * run);
     const legRot = this.legRot, bodyRot = this.torsoRot + sway;
     // the upper body shifts sideways over the planted foot (walking) or with a slow weight shift (standing)
     const lat = -Math.cos(g.phase) * LEAN * amp + Math.sin(t * 0.45) * IDLE_SHIFT * idle;
     const placeLeg = frame(x, y, legRot);
-    const fw = C.lean * ck;   // crouched: the whole upper body is further forward
+    const fw = C.lean * ck + RUN_LEAN * run;   // crouched or running: the whole upper body is further forward
     // tint: darker when crouched and toward a cold dark silhouette when unlit (setShade)
     const lit = 1 - C.dim * ck, shd = this.shade;
     const ch = (dark: number) => Math.round(255 * lit * (dark + (1 - dark) * shd));
-    const tint = (ch(0.22) << 16) | (ch(0.25) << 8) | ch(0.31);   // the silhouette is opaque, so it is this dark by itself
+    const tint = (ch(0.27) << 16) | (ch(0.32) << 8) | ch(0.43);   // the silhouette is opaque: dark and cold, but readable
     if (tint !== this.tint) { this.tint = tint; for (const im of this.images) im.setTint(tint); }
     const placeBody = frame(x - Math.sin(this.torsoRot) * lat + Math.cos(this.torsoRot) * fw, y + Math.cos(this.torsoRot) * lat + Math.sin(this.torsoRot) * fw, bodyRot);
 
@@ -312,9 +329,10 @@ export class CharacterRig {
     const toBody = (p: Vec) => ({ x: p.x * ac - p.y * as, y: p.x * as + p.y * ac });
     const e = this.raise * this.raise * (3 - 2 * this.raise);
     if (this.raise > 0.25) {
-      const bob = GRIP_BOB * ph2 * amp + 0.3 * Math.sin(t * 1.1) * idle;
+      const bob = (GRIP_BOB + RUN_GRIP_BOB * run) * ph2 * amp + 0.3 * Math.sin(t * 1.1) * idle - RUN_GRIP_IN * run;
+      const gsw = ph * RUN_GRIP_SWAY * run;
       const target = (side: 'L' | 'R', grip: Vec) => {
-        const h = this.d.hang[side], gp = toBody({ x: grip.x + bob, y: grip.y });
+        const h = this.d.hang[side], gp = toBody({ x: grip.x + bob, y: grip.y + gsw });
         const rx = h.edge[0] + HANG_REST, ry = h.edge[1] + HANG_REST * h.slant + this.hangOut[side];   // wrist of the hanging arm at rest
         return { x: rx + (gp.x - rx) * e, y: ry + (gp.y - ry) * e };
       };
@@ -330,13 +348,14 @@ export class CharacterRig {
       (['L', 'R'] as const).forEach((side, i) => {
         // swing: +1 = front of the swing, -1 = back; opposite to the leg on that side.
         // Crouched: the hands rest forward near the knees and only move a little.
-        const sw = (i ? -1 : 1) * ph * amp * (1 - 0.8 * ck) + C.hands * ck;
+        const sw = (i ? -1 : 1) * ph * amp * (1 - 0.8 * ck) * (1 + RUN_SWING * run) + C.hands * ck;
         this.hangArm(side, sw, breath * BREATH_ARM, placeBody);
       });
     }
 
-    const scale = (1 + BOB * ph2 * wamp + BREATH * breath) * (1 - C.body * ck);
-    const ts = this.d.parts.torso.size, hs = this.d.parts.head.size, hk = (1 + BOB * 0.6 * ph2 * wamp) * (1 - C.head * ck);
+    const bobK = BOB * (1 + RUN_BOB * run);
+    const scale = (1 + bobK * ph2 * wamp + BREATH * breath) * (1 - C.body * ck);
+    const ts = this.d.parts.torso.size, hs = this.d.parts.head.size, hk = (1 + bobK * 0.6 * ph2 * wamp) * (1 - C.head * ck);
     placeBody(this.torso, { x: 0, y: 0 }, 0);
     this.torso.setDisplaySize(ts[0] * scale, ts[1] * scale);
     const tc = this.d.crouch.torso.size;
@@ -344,7 +363,7 @@ export class CharacterRig {
     this.torsoCrouch.setDisplaySize(tc[0] * scale, tc[1] * scale);
     if (this.radio) placeBody(this.radio, { x: -2, y: this.d.arms.L.shoulder[1] * 0.62 }, -0.25);
     const hp = this.d.parts.head.pos;
-    placeBody(this.head, { x: hp[0] + C.headLean * ck, y: hp[1] }, face + sway * 0.4 + HEAD_LOOK * Math.sin(t * 0.7) * idle - bodyRot);
+    placeBody(this.head, { x: hp[0] + C.headLean * ck + RUN_HEAD * run, y: hp[1] }, face + sway * 0.4 + HEAD_LOOK * Math.sin(t * 0.7) * idle - bodyRot);
     this.head.setDisplaySize(hs[0] * hk, hs[1] * hk);
   }
 
@@ -362,7 +381,8 @@ export class CharacterRig {
     // length of sleeve showing ahead of the cap's edge; below zero the cuff is under the cap
     const v = clamp(HANG_REST + f * HANG_FWD - b * HANG_BACK, -h.cuff, h.reach);
     const wrist = { x: h.edge[0] + v, y: h.edge[1] + v * h.slant + oy };
-    const lift = 1 + HAND_LIFT_FWD * f * f + HAND_LIFT_BACK * b * b;
+    const lf = Math.min(f, 1.3), lb = Math.min(b, 1.3);   // running swings further, but the hand doesn't keep growing
+    const lift = 1 + HAND_LIFT_FWD * lf * lf + HAND_LIFT_BACK * lb * lb;
 
     place(im.up, { x: h.shoulder[0], y: h.shoulder[1] + oy }, 0);
     place(im.lo, wrist, 0);
