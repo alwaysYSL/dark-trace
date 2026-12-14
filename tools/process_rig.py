@@ -8,6 +8,8 @@ For each character (P = player, G = guard):
 - The forearm is trimmed at the elbow, so it doesn't stick out behind the elbow when bent.
 - The hanging arms (empty hands) are re-proportioned against the flashlight-grip arms and cut into
   shoulder cap, sleeve and hand (see "hanging arm" below).
+- For the crouch, a thigh with a drawn knee and a crouched torso are made from the standing art
+  (see "crouch" below).
 - Each part is cropped and saved to assets/sprites/rig/ at PX_PER_UNIT.
 - assets/rig/rig.json stores, per part, the pivot (sprite origin) and its local position
   in world units, with +x = facing direction and the character origin at the shoulder centre.
@@ -332,6 +334,100 @@ def build_hang(c, size, masks, scale, origin, grip):
     return out
 
 
+# ---- crouch (GDD 4.1b) ----
+# Seen from above, a crouched body is pitched forward: more of the back shows behind the shoulders, the
+# hips are further back, and the thighs point forward and out from under the torso, ending in the knees.
+# Two extra sprites are made for it from the standing art:
+# - thigh: the upper part of the trousers as a tube of constant width with a drawn, rounded knee. Its pivot
+#   is the knee; the hip end is longer than is ever seen and stays under the torso, so nothing is stretched.
+# - crouched torso: the part behind the shoulders is lengthened (the back shows), the whole a little
+#   narrower (the shoulders come forward) and darker toward the hips (lower, further from the light).
+CROUCH_THIGH = 30.0        # length of the thigh sprite, world units
+CROUCH_THIGH_PART = 0.8    # it is made from this much of the trousers, from the hip end
+CROUCH_THIGH_WIDE = 1.25   # the knee is closer to the camera than a standing leg: drawn this much wider
+CROUCH_KNEE_LIGHT = 0.14   # the top of the knee is lighter by this much
+CROUCH_HIP_SHADE = 0.3     # ... and the hip end, under the body, darker
+CROUCH_BACK = 21.0         # the crouched torso reaches this far behind the shoulder line, world units
+CROUCH_BACK_SCALE = (1.12, 1.5)   # ... within these limits of the length scale
+CROUCH_BACK_KEEP = 2.0     # the art is unchanged from this far behind the shoulder line forward
+CROUCH_NARROW = 0.95       # width scale of the crouched torso
+CROUCH_BACK_SHADE = 0.24   # the rear end is darker by this much
+
+
+def build_thigh(leg: np.ndarray, lm: np.ndarray, x0: float, cut: float, lscale: float, name: str):
+    """Thigh with knee for the crouch, from the leg image (hip end on the left)."""
+    hi = PX_PER_UNIT * 2                                   # work at twice the saved resolution
+    k = lscale * hi
+    im = Image.fromarray(leg).resize((round(leg.shape[1] * k), round(leg.shape[0] * k)), Image.LANCZOS)
+    a = np.array(im)
+    m = mask_of(a)
+    xa, xb = int(round(x0 * k)) + 2, int(round((x0 + (cut - x0) * CROUCH_THIGH_PART) * k))
+    rows = np.arange(a.shape[0])[:, None]
+    mm = m[:, xa:xb]
+    top = smooth(np.where(mm, rows, a.shape[0]).min(0).astype(float), 5)
+    bot = smooth(np.where(mm, rows, -1).max(0).astype(float), 5)
+    src = premultiply(a[:, xa:xb])
+    n = xb - xa
+    L = round(CROUCH_THIGH * hi)
+    W = int(round(np.median(bot - top) * CROUCH_THIGH_WIDE))
+    out = np.zeros((W, L, 4), np.float32)
+    v = (np.arange(W) + 0.5) / W
+    for j in range(L):
+        sx = np.clip((j + 0.5) / L * n - 0.5, 0, n - 1.001)
+        j0 = int(sx); fx = sx - j0
+        col = src[:, j0] * (1 - fx) + src[:, j0 + 1] * fx
+        t, b = top[j0] * (1 - fx) + top[j0 + 1] * fx, bot[j0] * (1 - fx) + bot[j0 + 1] * fx
+        yy = t + v * (b - t + 1) - 0.5
+        for ch in range(4):
+            out[:, j, ch] = np.interp(yy, np.arange(a.shape[0]), col[:, ch])
+    out = unpremultiply(out).astype(np.float32)
+    # knee: the end is a half circle with a drawn outline; lighter on top
+    r = W / 2
+    cx, cy = L - r, (W - 1) / 2
+    xx, yy = np.arange(L)[None, :].astype(float), np.arange(W)[:, None].astype(float)
+    dist = np.hypot(xx - cx, yy - cy)
+    cap = xx > cx
+    lw = HANG_EDGE * hi * 1.3
+    line = np.where(cap, np.clip(dist - (r - lw) + 0.5, 0, 1), 0)[..., None]
+    light = 1 + CROUCH_KNEE_LIGHT * np.exp(-(dist / (r * 0.8)) ** 2) - CROUCH_HIP_SHADE * np.clip(1 - xx / (L * 0.55), 0, 1) ** 1.5
+    out[..., :3] = np.clip(out[..., :3] * light[..., None], 0, 255) * (1 - line) + outline_colour(a) * line
+    out[..., 3] *= np.where(cap, np.clip(r - dist + 0.5, 0, 1), 1) * np.clip(xx / (2 * hi), 0, 1)
+    im = Image.fromarray(out.round().astype(np.uint8)).resize((L // 2, round(W / 2)), Image.LANCZOS)
+    im.save(OUT / f"{name}.png", optimize=True)
+    # pivot: centre of the knee
+    return {"key": f"rig_{name}", "origin": [round(cx / L, 4), 0.5], "size": [CROUCH_THIGH, round(W / hi, 2)], "knee": round(r / hi, 2)}
+
+
+def build_crouch_torso(arr: np.ndarray, mask: np.ndarray, origin, scale: float, name: str):
+    """Torso for the crouch: the back (behind the shoulder line) lengthened, narrower, darker toward the hips.
+    The character faces +x; `origin` (shoulder centre, canvas px) stays where it is."""
+    ys, xs = np.nonzero(mask)
+    x0, x1 = int(xs.min()), int(xs.max())
+    keep = origin[0] - CROUCH_BACK_KEEP / scale            # unchanged from here forward
+    rear = (origin[0] - x0) * scale
+    k = float(np.clip((CROUCH_BACK - CROUCH_BACK_KEEP) / max(rear - CROUCH_BACK_KEEP, 1e-3), *CROUCH_BACK_SCALE))
+    cols = np.arange(x0, x1 + 1)
+    ramp = np.clip((keep - cols) / (4.0 / scale), 0, 1)     # the length scale rises from 1 to k over 4 units
+    ln = 1 + (k - 1) * ramp * ramp * (3 - 2 * ramp)
+    X = np.concatenate([[0.0], np.cumsum((ln[1:] + ln[:-1]) / 2)])
+    X += x1 - X[-1]                                         # the front end stays where it is
+    pad = int(np.ceil(x0 - X[0])) + 2
+    src = premultiply(np.pad(arr, ((0, 0), (pad, 0), (0, 0))))
+    xo = np.arange(int(np.floor(X[0])), x1 + 1)
+    xi = np.clip(np.interp(xo, X, cols.astype(float)), x0, x1 - 0.001) + pad
+    j0 = np.floor(xi).astype(int); fx = (xi - j0)[None, :, None]
+    res = np.zeros_like(src)
+    res[:, xo + pad] = src[:, j0] * (1 - fx) + src[:, j0 + 1] * fx
+    behind = np.clip((keep + pad - np.arange(res.shape[1])) / max(keep - X[0], 1), 0, 1)
+    res[..., :3] *= (1 - CROUCH_BACK_SHADE * behind ** 1.3)[None, :, None]
+    im = Image.fromarray(unpremultiply(res))
+    oy = origin[1]
+    im = im.transform(im.size, Image.AFFINE, (1, 0, 0, 0, 1 / CROUCH_NARROW, oy - oy / CROUCH_NARROW), Image.BICUBIC)
+    out = np.array(im)
+    print(f"  crouched torso: back x{k:.2f}, {rear:.1f} -> {(origin[0] - X[0]) * scale:.1f} units behind the shoulder line")
+    return crop_save(out, mask_of(out), (origin[0] + pad, oy), scale, name)
+
+
 def build_character(c: str, debug: ImageDraw.ImageDraw, dx: int):
     neutral = Image.open(RAW / f"{c}_neutral.png")
     size = neutral.size
@@ -374,6 +470,7 @@ def build_character(c: str, debug: ImageDraw.ImageDraw, dx: int):
     rig = {"parts": {}, "arms": {}}
     rig["parts"]["torso"] = {**crop_save(layers["torso"], masks["torso"], origin, scale, f"{c}_torso"), "pos": [0, 0]}
     rig["parts"]["head"] = {**crop_save(layers["head"], masks["head"], head_pivot, scale, f"{c}_head"), "pos": to_local(head_pivot)}
+    rig["crouch"] = {"torso": build_crouch_torso(layers["torso"], masks["torso"], origin, scale, f"{c}_torso_crouch")}
     for s in "LR":
         j = joints[s]
         up = crop_save(layers[f"arm_upper_{s}"], masks[f"arm_upper_{s}"], j["shoulder"], scale, f"{c}_arm_upper_{s}")
@@ -408,6 +505,7 @@ def build_character(c: str, debug: ImageDraw.ImageDraw, dx: int):
     rig["trousers"] = crop_save(leg, trou_m, (x0, mid(x0, x0 + 60)), lscale, f"{c}_trousers")
     rig["trousers"]["length"] = round(float((cut - x0) * lscale), 2)
     rig["boot"]["length"] = round(float((x1 - cut) * lscale), 2)
+    rig["crouch"]["thigh"] = build_thigh(leg, lm, x0, cut, lscale, f"{c}_thigh")
 
     # debug drawing
     small = neutral.convert("RGBA").resize((512, 512))

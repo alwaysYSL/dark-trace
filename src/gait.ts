@@ -41,16 +41,21 @@ export function advanceGait(g: Gait, distance: number, dt: number, speedRatio: n
 }
 
 /**
- * Where a foot is along the direction of travel, relative to the body (side +1 = right foot).
+ * Where a foot is in its cycle: +1 = fully forward (just planted), -1 = fully back (about to lift).
  * Each foot has two stages: planted, it moves back at a constant rate (the body passes over it);
- * lifted, it swings forward quickly with easing. The feet are half a cycle apart.
+ * lifted, it swings forward quickly with easing. The feet are half a cycle apart. (side +1 = right foot)
  */
-export function footForward(g: Gait, side: number): number {
+export function footCycle(g: Gait, side: number): number {
   let u = (g.phase - Math.PI / 2) / (2 * Math.PI) + (side > 0 ? 0 : 0.5);
   u -= Math.floor(u);
-  let t: number;
-  if (u < 0.5) t = 1 - 4 * u;
-  else { const s = (u - 0.5) * 2; t = -1 + 2 * s * s * (3 - 2 * s); }
+  if (u < 0.5) return 1 - 4 * u;
+  const s = (u - 0.5) * 2;
+  return -1 + 2 * s * s * (3 - 2 * s);
+}
+
+/** Where a foot is along the direction of travel, relative to the body (side +1 = right foot). */
+export function footForward(g: Gait, side: number): number {
+  const t = footCycle(g, side);
   return (t > 0 ? t * FOOT_FRONT : t * FOOT_BACK) * g.amp;
 }
 
