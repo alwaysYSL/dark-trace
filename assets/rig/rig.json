@@ -118,33 +118,97 @@
    },
    "hang": {
     "L": {
-     "key": "rig_P_arm_hang_L",
-     "origin": [
-      0.1677,
-      0.4921
-     ],
-     "size": [
-      16.44,
-      6.64
-     ],
-     "pos": [
+     "upper": {
+      "key": "rig_P_arm_hang_L_up",
+      "origin": [
+       0.2748,
+       0.4921
+      ],
+      "size": [
+       10.03,
+       6.64
+      ]
+     },
+     "lower": {
+      "key": "rig_P_arm_hang_L_lo",
+      "origin": [
+       0.1391,
+       0.3926
+      ],
+      "size": [
+       4.41,
+       6.27
+      ]
+     },
+     "hand": {
+      "key": "rig_P_arm_hang_L_hand",
+      "origin": [
+       0.1341,
+       0.46
+      ],
+      "size": [
+       4.6,
+       4.65
+      ]
+     },
+     "shoulder": [
       -1.6,
       -15.28
+     ],
+     "elbow": [
+      4.99,
+      -15.71
+     ],
+     "wrist": [
+      8.11,
+      -15.15
      ]
     },
     "R": {
-     "key": "rig_P_arm_hang_R",
-     "origin": [
-      0.1696,
-      0.4243
-     ],
-     "size": [
-      16.17,
-      7.25
-     ],
-     "pos": [
+     "upper": {
+      "key": "rig_P_arm_hang_R_up",
+      "origin": [
+       0.2784,
+       0.4243
+      ],
+      "size": [
+       9.85,
+       7.25
+      ]
+     },
+     "lower": {
+      "key": "rig_P_arm_hang_R_lo",
+      "origin": [
+       0.1467,
+       0.5732
+      ],
+      "size": [
+       4.37,
+       5.71
+      ]
+     },
+     "hand": {
+      "key": "rig_P_arm_hang_R_hand",
+      "origin": [
+       0.14,
+       0.5202
+      ],
+      "size": [
+       4.55,
+       4.6
+      ]
+     },
+     "shoulder": [
       -1.7,
       16.44
+     ],
+     "elbow": [
+      4.74,
+      17.9
+     ],
+     "wrist": [
+      7.81,
+      17.44
      ]
     }
    },
@@ -290,33 +354,97 @@
    },
    "hang": {
     "L": {
-     "key": "rig_G_arm_hang_L",
-     "origin": [
-      0.17,
-      0.585
-     ],
-     "size": [
-      14.43,
-      9.04
-     ],
-     "pos": [
+     "upper": {
+      "key": "rig_G_arm_hang_L_up",
+      "origin": [
+       0.2782,
+       0.585
+      ],
+      "size": [
+       8.82,
+       9.04
+      ]
+     },
+     "lower": {
+      "key": "rig_G_arm_hang_L_lo",
+      "origin": [
+       0.1392,
+       0.4747
+      ],
+      "size": [
+       3.88,
+       7.93
+      ]
+     },
+     "hand": {
+      "key": "rig_G_arm_hang_L_hand",
+      "origin": [
+       0.1371,
+       0.4734
+      ],
+      "size": [
+       4.05,
+       4.19
+      ]
+     },
+     "shoulder": [
       -2.4,
       -12.53
+     ],
+     "elbow": [
+      3.35,
+      -13.88
+     ],
+     "wrist": [
+      6.09,
+      -15.08
      ]
     },
     "R": {
-     "key": "rig_G_arm_hang_R",
-     "origin": [
-      0.1667,
-      0.456
-     ],
-     "size": [
-      13.9,
-      8.64
-     ],
-     "pos": [
+     "upper": {
+      "key": "rig_G_arm_hang_R_up",
+      "origin": [
+       0.2738,
+       0.456
+      ],
+      "size": [
+       8.46,
+       8.64
+      ]
+     },
+     "lower": {
+      "key": "rig_G_arm_hang_R_lo",
+      "origin": [
+       0.1461,
+       0.5714
+      ],
+      "size": [
+       3.74,
+       6.86
+      ]
+     },
+     "hand": {
+      "key": "rig_G_arm_hang_R_hand",
+      "origin": [
+       0.1405,
+       0.5309
+      ],
+      "size": [
+       3.92,
+       3.61
+      ]
+     },
+     "shoulder": [
       -2.13,
       13.43
+     ],
+     "elbow": [
+      3.45,
+      14.97
+     ],
+     "wrist": [
+      6.08,
+      15.5
      ]
     }
    },

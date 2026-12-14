@@ -125,6 +125,47 @@ def fist(a: np.ndarray, side: str) -> np.ndarray:
     return blob(m, (xs[i], ys[i]))
 
 
+# Hanging arm split, as fractions of the arm length (shoulder end = 0, fingertips = 1),
+# measured from the width profile of the hang images: shoulder cap + upper arm 0-0.57,
+# forearm 0.57-0.76 (narrows to the cuff), cuff + fist 0.76-1.
+HANG_ELBOW = 0.57
+HANG_WRIST = 0.76
+HANG_FEATHER = 0.04   # overlap between pieces; the piece in front fades in over it
+
+
+def split_hang(arr, m, scale, origin, name):
+    """Cut a hanging arm into upper arm, forearm and hand (cuff + fist), so the rig can swing
+    the forearm and lift the hand (drawn bigger) independently. Each piece overlaps the next and
+    the piece drawn on top fades in over the overlap, so no seam shows when they move."""
+    ys, xs = np.nonzero(m)
+    x0, x1 = xs.min(), xs.max()
+    L = x1 - x0
+    axis_y = lambda x: float(np.nonzero(m[:, int(round(x))])[0].mean())
+    # shoulder: centre of the rounded back end (rearmost 22% along the facing axis)
+    back = xs < x0 + L * 0.22
+    shoulder = np.array([xs[back].mean() + L * 0.04, ys[back].mean()])
+    ex, wx = x0 + L * HANG_ELBOW, x0 + L * HANG_WRIST
+    elbow, wrist = np.array([ex, axis_y(ex)]), np.array([wx, axis_y(wx)])
+    f = L * HANG_FEATHER
+    col = np.arange(arr.shape[1])[None, :].repeat(arr.shape[0], 0)
+
+    def piece(lo, hi, suffix, pivot):
+        a = arr.copy()
+        pm = m & (col >= (lo - f if lo is not None else -1)) & (col <= (hi + f if hi is not None else 1e9))
+        if lo is not None:   # fade in over the overlap with the piece behind it
+            ramp = np.clip((col - (lo - f)) / (2 * f), 0, 1)
+            a[..., 3] = (a[..., 3] * ramp).astype(np.uint8)
+        return crop_save(a, pm, pivot, scale, f"{name}_{suffix}")
+
+    loc = lambda p: [round(float((p[0] - origin[0]) * scale), 2), round(float((p[1] - origin[1]) * scale), 2)]
+    return {
+        "upper": piece(None, ex, "up", shoulder),
+        "lower": piece(ex, wx, "lo", elbow),
+        "hand": piece(wx, None, "hand", wrist),
+        "shoulder": loc(shoulder), "elbow": loc(elbow), "wrist": loc(wrist),
+    }
+
+
 def build_hang(c, size, masks, scale, origin):
     """Hanging-arm sprites. The hang images are drawn at their own scale and position, so each is
     matched to the relaxed pose by its fist (size and centre), and the relaxed pose is matched
@@ -146,14 +187,7 @@ def build_hang(c, size, masks, scale, origin):
         im = Image.fromarray(hang)
         im = im.transform(size, Image.AFFINE, (1 / s, 0, -t[0] / s, 0, 1 / s, -t[1] / s), Image.BICUBIC)
         arr = np.array(im); m = mask_of(arr)
-        ys, xs = np.nonzero(m)
-        # shoulder: centre of the rounded back end (rearmost 22% along the facing axis)
-        x0, x1 = xs.min(), xs.max()
-        back = xs < x0 + (x1 - x0) * 0.22
-        shoulder = np.array([xs[back].mean() + (x1 - x0) * 0.04, ys[back].mean()])
-        part = crop_save(arr, m, shoulder, scale, f"{c}_arm_hang_{side}")
-        part["pos"] = [round(float((shoulder[0] - origin[0]) * scale), 2), round(float((shoulder[1] - origin[1]) * scale), 2)]
-        out[side] = part
+        out[side] = split_hang(arr, m, scale, origin, f"{c}_arm_hang_{side}")
     return out
 
 
