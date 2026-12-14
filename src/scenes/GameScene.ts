@@ -4,8 +4,9 @@ import { controls } from '../controls';
 import { advanceGait, newGait } from '../gait';
 import { Guard, GUARD, type Senses } from '../guard';
 import { NavGrid, type Vec } from '../nav';
-import { CharacterRig } from '../rig';
-import { bounds, floorNoise, floorTile, playerStart, props, rooms, RUG_NOISE, walls, type Rect } from '../level';
+import { CharacterRig, THROW_RELEASE } from '../rig';
+import { Mission, MAX_BOTTLES, THROW_MAX, type Target, type Wardrobe } from '../mission';
+import { bounds, floorNoise, floorTile, keySpots, playerStart, props, rooms, RUG_NOISE, walls, type Rect } from '../level';
 import {
   angleDiff, circlePolygon, conePolygon, hasLineOfSight, pointInPolygon, segmentHitsRect, segmentsFromRects, type Seg,
 } from '../visibility';
@@ -76,11 +77,17 @@ const SIGHT_RANGE = 1100;             // the guard's light is only seen where th
 const WARM_SCALE = 0.25;              // warm glow: quarter resolution + blur, so its edges are soft
 const WARM_NEAR = 0.035, WARM_BEAM = 0.13;
 const FOOTPRINT_LIFE = 3.2;
+// Phase 2C (GDD 6.1): throwing a bottle
+const THROW_TIME = 0.27;              // wind up 0.15 s + swing 0.12 s
+const BREAK_NOISE = { range: 640, amount: 80 };   // 10 C; loud enough to send the guard straight there
+const KEY_THROW = 260;                // keyboard (T): throw this far along the facing
+const OBJ_KEY = 'Cari kunci pintu keluar  0 / 1';
+const OBJ_EXIT = 'Keluar lewat pintu utama (ujung utara koridor)';
 const FOG_SCALE = 0.5;
 const EXPLORED_REVEAL = 0.5;          // how much an explored area is uncovered (0..1)
 
 // the guard is drawn above the fog: how much of it shows is decided by its alpha (light / silhouette)
-const D = { floor: 0, prop: 10, warm: 25, fog: 30, halo: 31, ghost: 31.5, guard: 32, trace: 35, wall: 40, player: 45, glare: 49, marker: 50 };
+const D = { floor: 0, prop: 10, item: 10.5, warm: 25, fog: 30, halo: 31, ghost: 31.5, guard: 32, flight: 34, trace: 35, highlight: 36, wall: 40, door: 41, player: 45, glare: 49, marker: 50 };
 
 type Footprint = { x: number; y: number; dir: number; age: number; heard: boolean };
 
@@ -130,6 +137,15 @@ export class GameScene extends Phaser.Scene {
   private ghost = { t: 0, seen: false, x: 0, y: 0, face: 0, phase: 0, amp: 0, reach: 0 };
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private clock = 0;
+  // Phase 2C
+  private mission!: Mission;
+  private target: Target | null = null;
+  private hiddenIn: Wardrobe | null = null;
+  private throwT = -1;                   // progress of a throw 0..1, -1 = not throwing
+  private throwTo: (Vec & { wall: boolean }) | null = null;
+  private keyThrow = false;
+  private caughtCount = 0;
+  private checkpoint = { x: playerStart.x, y: playerStart.y, face: playerStart.face, bottles: 0, items: null as null | ReturnType<Mission['snapshot']> };
 
   constructor() { super('Game'); }
 
@@ -171,7 +187,7 @@ export class GameScene extends Phaser.Scene {
     this.guard = new Guard(this.nav, this.segs);
 
     // characters: 2D rigs (src/rig.ts)
-    this.playerRig = new CharacterRig(this, 'P', D.player, { item: 'I1_flashlight' });
+    this.playerRig = new CharacterRig(this, 'P', D.player, { item: 'I1_flashlight', throwable: 'G1_glass_bottle' });
     this.guardRig = new CharacterRig(this, 'G', D.guard, { item: 'I1_flashlight', radio: true });
     this.ghostRig = new CharacterRig(this, 'G', D.ghost, { item: 'I1_flashlight', radio: true });
     this.ghostRig.setShade(0);
@@ -182,6 +198,13 @@ export class GameScene extends Phaser.Scene {
       .setOrigin(0.5).setDepth(D.marker + 0.1).setVisible(false).setResolution(2);
     this.alertArrow = this.add.graphics().setDepth(D.marker);
     this.glare = this.add.image(0, 0, this.makeGlareTexture()).setDepth(D.glare).setBlendMode(Phaser.BlendModes.ADD).setVisible(false);
+
+    // items, wardrobes, the key and the exit door (GDD 2C). Tests can pick the key spot with window.__keySpot.
+    const forced = (window as { __keySpot?: number }).__keySpot;
+    const keyIndex = forced ?? Math.floor(Math.random() * keySpots.length);
+    this.mission = new Mission(this, this.segs, { item: D.item, flight: D.flight, highlight: D.highlight, door: D.door }, keyIndex);
+    Object.assign(controls, { bottles: 0, hasKey: false, hidden: false, won: null, objective: OBJ_KEY, interact: false, throwNow: false });
+    this.checkpoint.items = this.mission.snapshot();
 
     // walls
     const wg = this.add.graphics().setDepth(D.wall);
@@ -230,7 +253,9 @@ export class GameScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scale.off(Phaser.Scale.Events.RESIZE, fitZoom));
 
     // keyboard (desktop testing)
-    this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,F,C,Z,SHIFT') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,F,C,Z,SHIFT,E,T') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys.E.on('down', () => { controls.interact = true; });
+    this.keys.T.on('down', () => { this.keyThrow = true; });
     this.keys.F.on('down', () => { controls.flashlight = !controls.flashlight; });
     this.keys.C.on('down', () => { controls.crouch = !controls.crouch; });
 
@@ -283,9 +308,11 @@ export class GameScene extends Phaser.Scene {
 
   update(_t: number, deltaMs: number) {
     const dt = Math.min(deltaMs / 1000, 0.05);
+    if (controls.won) return;
     this.clock += dt;
     controls.clock = this.clock;
     this.updatePlayer(dt);
+    this.updateMission(dt);
     this.updateGuard(dt);
     this.separatePlayerFromGuard();
     this.updateLightAndFog();
@@ -300,11 +327,12 @@ export class GameScene extends Phaser.Scene {
     const kx = (k.D.isDown || k.RIGHT.isDown ? 1 : 0) - (k.A.isDown || k.LEFT.isDown ? 1 : 0);
     const ky = (k.S.isDown || k.DOWN.isDown ? 1 : 0) - (k.W.isDown || k.UP.isDown ? 1 : 0);
     if (kx || ky) { const n = Math.hypot(kx, ky) / (k.Z.isDown ? SLOW_WALK : 1); mx = kx / n; my = ky / n; }
+    if (controls.hidden) { mx = 0; my = 0; }   // in a wardrobe: can only look around
     const mag = Math.min(1, Math.hypot(mx, my));
     const p = this.player;
 
     // movement mode: sprint (joystick past the ring / Shift, needs stamina) > crouch > walk
-    const wantSprint = (controls.sprint || k.SHIFT.isDown) && mag > 0.5;
+    const wantSprint = (controls.sprint || k.SHIFT.isDown) && mag > 0.5 && !controls.hidden;
     if (controls.stamina <= 0) controls.exhausted = true;
     else if (controls.exhausted && controls.stamina >= STAMINA_RESTART) controls.exhausted = false;
     const sprinting = wantSprint && !controls.exhausted;
@@ -347,7 +375,10 @@ export class GameScene extends Phaser.Scene {
     // facing: the look drag (right side) wins over the walking direction
     const lookMag = Math.hypot(controls.lookX, controls.lookY);
     let target: number | null = null;
-    if (controls.lookActive && lookMag > 0.15) target = Math.atan2(controls.lookY, controls.lookX);
+    const aim = controls.aim;
+    if (this.throwT >= 0 && this.throwTo) target = Math.atan2(this.throwTo.y - p.y, this.throwTo.x - p.x);
+    else if (aim.active && aim.k > 0.05 && !aim.cancel) target = Math.atan2(aim.dy, aim.dx);
+    else if (controls.lookActive && lookMag > 0.15) target = Math.atan2(controls.lookY, controls.lookX);
     else if (mag > 0.05) target = Math.atan2(my, mx);
     if (target !== null) p.face += Phaser.Math.Clamp(angleDiff(target, p.face), -TURN_SPEED * dt, TURN_SPEED * dt);
 
@@ -382,6 +413,7 @@ export class GameScene extends Phaser.Scene {
 
   /** The guard is solid: push the player out of the guard's circle, then out of walls again. */
   private separatePlayerFromGuard() {
+    if (controls.hidden) return;
     const p = this.player, g = this.guard;
     const dx = p.x - g.x, dy = p.y - g.y, d = Math.hypot(dx, dy), min = PLAYER_RADIUS + GUARD_RADIUS;
     if (d >= min) return;
@@ -398,6 +430,7 @@ export class GameScene extends Phaser.Scene {
       lightSamples: this.lightSamples, immune: p.immune > 0,
       inPlayerBeam: this.conePoly.length > 0 && pointInPolygon(this.conePoly, g.x, g.y),
       concealedFrom: (gx, gy) => this.concealedFrom(gx, gy),
+      hidden: controls.hidden,
     };
     const ev = g.update(dt, senses);
     if (ev.planted) {
@@ -412,6 +445,8 @@ export class GameScene extends Phaser.Scene {
   /** GDD 5.3: lose health, get pushed away and a short time to escape. Health 0: back to the checkpoint. */
   private onCaught() {
     const p = this.player, g = this.guard;
+    if (this.hiddenIn) this.leaveWardrobe();   // pulled out of the wardrobe
+    this.caughtCount++;
     controls.health = Math.max(0, controls.health - CATCH_DAMAGE);
     controls.caughtAt = this.clock;
     if (controls.health <= 0) { this.toCheckpoint(); return; }
@@ -421,10 +456,15 @@ export class GameScene extends Phaser.Scene {
     this.say(`TERTANGKAP!  −${CATCH_DAMAGE}`);
   }
 
-  /** Phase 2A: the only checkpoint is the start of the level (GDD 16). */
+  /** Checkpoints: the start of the level, and where the key was picked up (GDD 5.3, 16). */
   private toCheckpoint() {
-    const p = this.player;
-    Object.assign(p, { ...playerStart, vx: 0, vy: 0, kx: 0, ky: 0, moveDir: playerStart.face, immune: IMMUNE_TIME, rest: 0 });
+    const p = this.player, cp = this.checkpoint;
+    Object.assign(p, { x: cp.x, y: cp.y, face: cp.face, vx: 0, vy: 0, kx: 0, ky: 0, moveDir: cp.face, immune: IMMUNE_TIME, rest: 0 });
+    if (cp.items) this.mission.restore(cp.items);
+    controls.bottles = cp.bottles;
+    controls.hasKey = this.mission.key.taken;
+    controls.objective = controls.hasKey ? OBJ_EXIT : OBJ_KEY;
+    this.throwT = -1; this.throwTo = null;
     controls.stamina = 100; controls.exhausted = false; controls.crouch = false;
     this.noiseRings = [];
     p.gait = newGait();
@@ -435,6 +475,87 @@ export class GameScene extends Phaser.Scene {
     this.camTarget.x = p.x; this.camTarget.y = p.y;
     this.cameras.main.centerOn(p.x, p.y);
     this.say('Health habis. Kembali ke checkpoint.');
+  }
+
+  /**
+   * Phase 2C: what the interact button does here, picking things up, hiding, the exit door, throwing.
+   * GDD 5.4, 6.1, 16.
+   */
+  private updateMission(dt: number) {
+    const p = this.player, m = this.mission;
+    this.target = controls.hidden ? null : m.nearest(p.x, p.y, controls.bottles);
+    const t = this.target;
+    controls.interactLabel = controls.hidden ? 'KELUAR'
+      : !t ? '' : t.kind === 'wardrobe' ? 'SEMBUNYI' : t.kind === 'door' ? 'KABUR' : 'AMBIL';
+    if (controls.interact) {
+      controls.interact = false;
+      if (controls.hidden) this.leaveWardrobe();
+      else if (t?.kind === 'key') {
+        m.take(t);
+        controls.hasKey = true;
+        controls.objective = OBJ_EXIT;
+        // checkpoint where the key was picked up
+        Object.assign(this.checkpoint, { x: p.x, y: p.y, face: p.face, bottles: controls.bottles, items: m.snapshot() });
+        this.say('Kunci didapat. Checkpoint tersimpan.');
+      } else if (t?.kind === 'bottle') {
+        m.take(t);
+        controls.bottles = Math.min(MAX_BOTTLES, controls.bottles + 1);
+        this.say('Botol kaca +1');
+      } else if (t?.kind === 'wardrobe') this.enterWardrobe(t.w);
+      else if (t?.kind === 'door') {
+        if (controls.hasKey) controls.won = { time: this.clock, caught: this.caughtCount };
+        else this.say('Pintu terkunci. Cari kuncinya dulu.');
+      }
+    }
+
+    // throwing: aim on LEMPAR (or T on the keyboard), wind up, let go, the bottle flies and breaks
+    const aim = controls.aim;
+    let aimTo: (Vec & { wall: boolean }) | null = null;
+    const canThrow = controls.bottles > 0 && !controls.hidden && this.throwT < 0;
+    const targetOf = (dx: number, dy: number, dist: number) => {
+      const n = Math.hypot(dx, dy) || 1;
+      return m.landing(p.x, p.y, p.x + (dx / n) * dist, p.y + (dy / n) * dist);
+    };
+    if (aim.active && !aim.cancel && aim.k > 0.05 && canThrow) aimTo = targetOf(aim.dx, aim.dy, aim.k * THROW_MAX);
+    if ((controls.throwNow || this.keyThrow) && canThrow) {
+      this.throwTo = controls.throwNow ? targetOf(aim.dx, aim.dy, Math.max(0.1, aim.k) * THROW_MAX)
+        : targetOf(Math.cos(p.face), Math.sin(p.face), KEY_THROW);
+      this.throwT = 0;
+    }
+    controls.throwNow = false; this.keyThrow = false;
+    if (this.throwT >= 0 && this.throwTo) {
+      const before = this.throwT;
+      this.throwT = Math.min(1, this.throwT + dt / THROW_TIME);
+      if (before < THROW_RELEASE && this.throwT >= THROW_RELEASE) {
+        const c = Math.cos(p.face), s = Math.sin(p.face);
+        m.launch({ x: p.x + c * 16 - s * 8, y: p.y + s * 16 + c * 8 }, this.throwTo);
+        controls.bottles = Math.max(0, controls.bottles - 1);
+      }
+      if (this.throwT >= 1) { this.throwT = -1; this.throwTo = null; }
+    }
+    m.update(dt, (x, y) => this.makeNoise(x, y, BREAK_NOISE.range * this.floorNoiseAt(x, y), BREAK_NOISE.amount));
+    m.draw(this.target, this.hiddenIn, (x, y) => this.inLight(x, y), this.clock,
+      aimTo ? { from: { x: p.x, y: p.y }, to: aimTo } : null);
+  }
+
+  /**
+   * Hide in a wardrobe (GDD 5.4). The flashlight goes off and the player only sees the near radius in
+   * front of the door. A guard that sees the player get in comes and pulls them out.
+   */
+  private enterWardrobe(w: Wardrobe) {
+    const p = this.player, g = this.guard;
+    const spotted = (g.perception.sees && g.meter >= GUARD.suspicious) || (g.state === 'pursuit' && g.perception.sees);
+    this.hiddenIn = w;
+    Object.assign(controls, { hidden: true, flashlight: false, crouch: false });
+    Object.assign(p, { x: w.front.x, y: w.front.y, vx: 0, vy: 0, kx: 0, ky: 0, face: Math.atan2(w.out.y, w.out.x) });
+    this.throwT = -1; this.throwTo = null;
+    if (spotted) g.knowHidden(w.front);
+    this.say(spotted ? 'Penjaga melihatmu masuk!' : 'Bersembunyi di lemari');
+  }
+
+  private leaveWardrobe() {
+    this.hiddenIn = null;
+    controls.hidden = false;
   }
 
   /** Footstep loudness factor of the floor under (x, y): rugs and carpet are quieter, tiles louder. */
@@ -613,9 +734,9 @@ export class GameScene extends Phaser.Scene {
   private updateCharacters(dt = 0) {
     const p = this.player, g = this.guard;
     this.playerRig.update(p.x, p.y, p.face, { gait: p.gait, flashlightUp: controls.flashlight, moveDir: p.moveDir, dt, crouch: controls.crouch,
-      run: (Math.hypot(p.vx, p.vy) - WALK_SPEED) / (SPRINT_SPEED - WALK_SPEED) });
-    // blink while the player can't be caught again
-    this.playerRig.setAlpha(p.immune > 0 && Math.sin(this.clock * 30) > 0 ? 0.55 : 1);
+      run: (Math.hypot(p.vx, p.vy) - WALK_SPEED) / (SPRINT_SPEED - WALK_SPEED), throw: this.throwT >= 0 ? this.throwT : undefined });
+    // blink while the player can't be caught again; not drawn while hiding in a wardrobe
+    this.playerRig.setAlpha(controls.hidden ? 0 : p.immune > 0 && Math.sin(this.clock * 30) > 0 ? 0.55 : 1);
     this.guardRig.update(g.x, g.y, g.face, { gait: g.gait, flashlightUp: true, dt,
       run: (g.speed - GUARD.speed.investigate) / (GUARD.speed.pursuit - GUARD.speed.investigate) });
     this.guardRig.setAlpha(g.alpha);

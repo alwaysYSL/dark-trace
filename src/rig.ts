@@ -96,7 +96,17 @@ export type Pose = {
   crouch?: boolean;
   /** 0 = walking, 1 = running flat out (sprint, pursuit) */
   run?: number;
+  /** throwing (GDD 6.1): progress 0..1 of the throw, undefined when not throwing */
+  throw?: number;
 };
+
+// throw (GDD 6.1): the right hand goes back behind the shoulder, then swings forward and lets go.
+// Targets in the torso's local space; the bottle is held by the neck.
+const THROW_BACK = { x: -9, y: 17 };
+const THROW_OUT = { x: 27, y: 7 };
+const THROW_WINDUP = 0.55;           // fraction of the throw spent winding up (0.15 s of 0.27 s)
+export const THROW_RELEASE = 0.85;   // the bottle leaves the hand here
+const BOTTLE_LEN = 14;
 
 // Crouch, seen from above. The body is pitched forward: the shoulders and the head move forward, the hips
 // back, and more of the back shows (a separate crouched torso sprite, tools/process_rig.py). The thighs
@@ -153,11 +163,13 @@ export class CharacterRig {
   private shade = 1;                 // 1 = lit, 0 = dark silhouette (setShade)
   /** world position of the lamp at the tip of the held flashlight (null while it is lowered) */
   lamp: Vec | null = null;
+  private bottle: Phaser.GameObjects.Image | null = null;
+  private throwing = false;
   /** how far each arm is moved out from its measured joint so it lines up with the shoulder tip (signed, local y) */
   private hangOut: Record<'L' | 'R', number>;
   private armOut: Record<'L' | 'R', number>;
 
-  constructor(scene: Phaser.Scene, id: CharacterId, depth: number, opts: { item?: string; radio?: boolean } = {}) {
+  constructor(scene: Phaser.Scene, id: CharacterId, depth: number, opts: { item?: string; radio?: boolean; throwable?: string } = {}) {
     this.d = data.characters[id];
     this.seed = id === 'G' ? 1.7 : 0;   // so two characters do not breathe in step
     const torso = this.d.parts.torso;
@@ -193,6 +205,12 @@ export class CharacterRig {
     this.hang = { L: hangImgs(this.d.hang.L), R: hangImgs(this.d.hang.R) };
     if (opts.radio) this.radio = img(data.items.I3_radio, 7);
     this.head = img(this.d.parts.head, 8);
+    if (opts.throwable) {
+      const src = scene.textures.get(opts.throwable).getSourceImage() as HTMLImageElement;
+      this.bottle = scene.add.image(0, 0, opts.throwable).setOrigin(0.9, 0.5)
+        .setDisplaySize(BOTTLE_LEN, (BOTTLE_LEN * src.height) / src.width).setDepth(depth + 4.5 * 0.01).setVisible(false);
+      this.images.push(this.bottle);
+    }
   }
 
   /** Soft round contact shadow, shared by all characters. */
@@ -225,6 +243,12 @@ export class CharacterRig {
       for (const im of [h.up, h.lo, h.hand]) im.setVisible(grip < 1).setAlpha(this.alpha * (1 - grip));
     }
     if (this.held) this.held.setVisible(grip > 0).setAlpha(this.alpha * grip);
+    if (this.throwing) {
+      // throwing: the right arm is the IK arm, whatever the left hand is doing
+      const a = this.arm.R, h = this.hang.R;
+      for (const im of [a.up, a.lo]) im.setVisible(true).setAlpha(this.alpha);
+      for (const im of [h.up, h.lo, h.hand]) im.setVisible(false);
+    }
     // crouch: the crouched torso and the thighs fade in over the standing body
     const ck = this.ck;
     this.torso.setVisible(ck < 1);
@@ -324,8 +348,19 @@ export class CharacterRig {
     // arms. Flashlight up: two-bone IK, both hands grip it in front of the chest. The grip is aimed
     // along the facing (where the beam goes), not along the lagging, swaying torso.
     // Empty hands: hanging arms that swing with the step. Raising/lowering blends between the two.
+    const th = pose.throw;
+    this.throwing = th !== undefined && th >= 0;
     this.applyArmAlpha();
     const aim = wrap(face - bodyRot), ac = Math.cos(aim), as = Math.sin(aim);
+    const lerp = (a: Vec, b: Vec, k: number) => ({ x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k });
+    const smooth = (k: number) => k * k * (3 - 2 * k);
+    /** right hand during a throw, starting from where it was (`from`) */
+    const throwTarget = (from: Vec) => {
+      const t = th ?? 0;
+      return t < THROW_WINDUP ? lerp(from, THROW_BACK, smooth(t / THROW_WINDUP))
+        : lerp(THROW_BACK, THROW_OUT, smooth((t - THROW_WINDUP) / (1 - THROW_WINDUP)));
+    };
+    let handThrow: Vec | null = null;
     const toBody = (p: Vec) => ({ x: p.x * ac - p.y * as, y: p.x * as + p.y * ac });
     const e = this.raise * this.raise * (3 - 2 * this.raise);
     if (this.raise > 0.25) {
@@ -336,8 +371,13 @@ export class CharacterRig {
         const rx = h.edge[0] + HANG_REST, ry = h.edge[1] + HANG_REST * h.slant + this.hangOut[side];   // wrist of the hanging arm at rest
         return { x: rx + (gp.x - rx) * e, y: ry + (gp.y - ry) * e };
       };
-      this.solveArm('L', target('L', pose.leftHand ?? GRIP_L), placeBody);
-      const handR = this.solveArm('R', target('R', GRIP_R), placeBody);
+      const handL = this.solveArm('L', target('L', pose.leftHand ?? GRIP_L), placeBody);
+      let handR: Vec;
+      if (this.throwing) {
+        // the left hand keeps the flashlight while the right hand throws
+        handThrow = this.solveArm('R', throwTarget(target('R', GRIP_R)), placeBody);
+        handR = { x: handL.x + 1, y: handL.y + 3 };
+      } else handR = this.solveArm('R', target('R', GRIP_R), placeBody);
       if (this.held) {
         placeBody(this.held, { x: handR.x + ac * HELD_FWD + as, y: handR.y + as * HELD_FWD - ac }, aim);
         const it = this.held, len = it.displayWidth * (1 - it.originX);
@@ -349,8 +389,24 @@ export class CharacterRig {
         // swing: +1 = front of the swing, -1 = back; opposite to the leg on that side.
         // Crouched: the hands rest forward near the knees and only move a little.
         const sw = (i ? -1 : 1) * ph * amp * (1 - 0.8 * ck) * (1 + RUN_SWING * run) + C.hands * ck;
+        if (side === 'R' && this.throwing) {
+          if (!handThrow) {
+            const h = this.d.hang.R;
+            handThrow = this.solveArm('R', throwTarget({ x: h.edge[0] + HANG_REST, y: h.edge[1] + HANG_REST * h.slant + this.hangOut.R }), placeBody);
+          }
+          return;
+        }
         this.hangArm(side, sw, breath * BREATH_ARM, placeBody);
       });
+    }
+    // the bottle, held by the neck, points away from the shoulder
+    if (this.bottle) {
+      const show = this.throwing && (th ?? 1) < THROW_RELEASE && !!handThrow;
+      this.bottle.setVisible(show);
+      if (show && handThrow) {
+        const sh = this.d.arms.R.shoulder;
+        placeBody(this.bottle, handThrow, Math.atan2(handThrow.y - sh[1], handThrow.x - sh[0]) + Math.PI);
+      }
     }
 
     const bobK = BOB * (1 + RUN_BOB * run);

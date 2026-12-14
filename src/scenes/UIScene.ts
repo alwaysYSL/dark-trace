@@ -12,6 +12,8 @@ const SPRINT_PUSH = 1.45;  // finger further than this many ring radii from the 
 const SPRINT_KEEP = 1.25;  // ... until it comes back inside this
 const LOOK_R = 80;         // drag distance for a full look / peek
 const BTN_R = 47;          // secondary button radius
+const ACT_R = 72;          // interact button radius (mockup v3: 58 x 1.25)
+const AIM_R = 110;         // LEMPAR drag distance for the longest throw
 const TEXT = '#d8d4c8';
 const HUD = 1.25;          // HUD scale (mockup v3)
 const ICON_COL = { '?': 0xc9a14a, '!': 0xb5473f, search: 0x9a978f } as const;
@@ -30,6 +32,16 @@ export class UIScene extends Phaser.Scene {
   private crouchBtn!: Phaser.GameObjects.Container;
   private crouchG!: Phaser.GameObjects.Graphics;
   private staminaLabel!: Phaser.GameObjects.Text;
+  private actBtn!: Phaser.GameObjects.Container;
+  private actG!: Phaser.GameObjects.Graphics;
+  private throwBtn!: Phaser.GameObjects.Container;
+  private throwG!: Phaser.GameObjects.Graphics;
+  private aimPointer: number | null = null;
+  private aimKnob = { x: 0, y: 0 };
+  private slotG!: Phaser.GameObjects.Graphics;
+  private slotText!: Phaser.GameObjects.Text;
+  private winBox!: Phaser.GameObjects.Container;
+  private shownObjective = '';
   private objective!: Phaser.GameObjects.Text;
   private objectiveBg!: Phaser.GameObjects.Graphics;
   private seenText!: Phaser.GameObjects.Text;
@@ -58,7 +70,7 @@ export class UIScene extends Phaser.Scene {
     this.edgeIcon = this.add.graphics();
     this.edgeText = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: '800', color: '#c9a14a' }).setOrigin(0.5).setVisible(false);
     this.message = this.add.text(0, 0, '', { fontFamily: 'sans-serif', fontStyle: 'bold', color: TEXT, stroke: '#000000', strokeThickness: 5 }).setOrigin(0.5).setAlpha(0);
-    this.hint = this.add.text(0, 0, 'Prototipe 2B · kiri: gerak (lingkaran kecil: senyap, lewat ring: sprint) · kanan: geser untuk melihat · WASD · Shift: sprint · Z: pelan · C: jongkok (di balik barang: sembunyi) · F: senter', { fontFamily: 'sans-serif', color: 'rgba(216,212,200,0.55)' }).setOrigin(0, 1);
+    this.hint = this.add.text(0, 0, 'Prototipe 2C · WASD · Shift: sprint · Z: pelan · C: jongkok · F: senter · E: aksi (ambil / sembunyi / kabur) · T: lempar botol ke depan', { fontFamily: 'sans-serif', color: 'rgba(216,212,200,0.55)' }).setOrigin(0, 1);
     this.fps = this.add.text(0, 0, '', { fontFamily: 'monospace', color: 'rgba(216,212,200,0.55)' }).setOrigin(1, 1);
     this.fullBtn = this.add.text(0, 0, '⛶', { fontFamily: 'sans-serif', color: TEXT }).setOrigin(1, 0).setInteractive({ useHandCursor: true });
     this.fullBtn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, () => this.scale.toggleFullscreen());
@@ -76,6 +88,26 @@ export class UIScene extends Phaser.Scene {
     this.crouchBtn = this.add.container(0, 0, [this.crouchG, crouchLabel]);
     this.crouchBtn.setSize(BTN_R * 2, BTN_R * 2).setInteractive({ useHandCursor: true });
     this.crouchBtn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => { controls.crouch = !controls.crouch; });
+
+    // interact (contextual, GDD 13) and throw (drag to aim, GDD 4.3)
+    this.actG = this.add.graphics();
+    const actLabel = this.add.text(0, 0, '', { fontFamily: 'sans-serif', fontStyle: 'bold', color: TEXT }).setOrigin(0.5).setName('label');
+    this.actBtn = this.add.container(0, 0, [this.actG, actLabel]);
+    this.actBtn.setSize(ACT_R * 2, ACT_R * 2).setInteractive({ useHandCursor: true });
+    this.actBtn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => { if (controls.interactLabel) controls.interact = true; });
+    this.throwG = this.add.graphics();
+    const throwLabel = this.add.text(0, 0, 'LEMPAR', { fontFamily: 'sans-serif', fontStyle: 'bold', color: TEXT }).setOrigin(0.5).setName('label');
+    this.throwBtn = this.add.container(0, 0, [this.throwG, throwLabel]);
+    this.throwBtn.setSize(BTN_R * 2, BTN_R * 2).setInteractive({ useHandCursor: true });
+    this.throwBtn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, (p: Phaser.Input.Pointer) => {
+      if (controls.bottles <= 0 || controls.hidden || this.aimPointer !== null) return;
+      this.aimPointer = p.id;
+      this.aimKnob = { x: this.throwBtn.x, y: this.throwBtn.y };
+      Object.assign(controls.aim, { active: true, dx: 0, dy: 0, k: 0, cancel: true });
+    });
+    this.slotG = this.add.graphics();
+    this.slotText = this.add.text(0, 0, '', { fontFamily: 'sans-serif', fontStyle: 'bold', color: TEXT }).setOrigin(1, 1);
+    this.winBox = this.add.container(0, 0).setVisible(false);
 
     this.input.on(Phaser.Input.Events.POINTER_DOWN, this.onDown, this);
     this.input.on(Phaser.Input.Events.POINTER_MOVE, this.onMove, this);
@@ -115,6 +147,12 @@ export class UIScene extends Phaser.Scene {
     // crouch button: below-left of SENTER, as JONGKOK in mockup v3
     this.crouchBtn.setPosition(W - 312 * u, H - 88 * u).setScale(u);
     (this.crouchBtn.getByName('label') as Phaser.GameObjects.Text).setFontSize('14px').setPosition(0, BTN_R - 18);
+    // interact (AMBIL / SEMBUNYI / ...) and LEMPAR: mockup v3 positions, x1.25 from the bottom-right corner
+    this.actBtn.setPosition(W - 162 * u, H - 150 * u).setScale(u);
+    (this.actBtn.getByName('label') as Phaser.GameObjects.Text).setFontSize('16px').setPosition(0, ACT_R - 24);
+    this.throwBtn.setPosition(W - 162 * u, H - 297 * u).setScale(u);
+    (this.throwBtn.getByName('label') as Phaser.GameObjects.Text).setFontSize('14px').setPosition(0, BTN_R - 18);
+    this.slotText.setFontSize(fs(14));
 
     if (this.joyPointer === null) { this.joyBase = this.restPos(); this.joyKnob = { ...this.joyBase }; }
   }
@@ -154,7 +192,19 @@ export class UIScene extends Phaser.Scene {
     controls.sprint = d > R * (controls.sprint ? SPRINT_KEEP : SPRINT_PUSH);
   }
 
+  /** LEMPAR drag: away from the button aims (direction and distance); back on the button cancels. */
+  private moveAim(p: Phaser.Input.Pointer) {
+    const bx = this.throwBtn.x, by = this.throwBtn.y, R = AIM_R * this.u;
+    let dx = p.x - bx, dy = p.y - by;
+    const d = Math.hypot(dx, dy);
+    if (d > R) { dx *= R / d; dy *= R / d; }
+    this.aimKnob = { x: bx + dx, y: by + dy };
+    const cancel = d < BTN_R * this.u;
+    Object.assign(controls.aim, { active: true, dx, dy, k: Math.min(1, d / R), cancel });
+  }
+
   private onMove(p: Phaser.Input.Pointer) {
+    if (p.id === this.aimPointer) { this.moveAim(p); return; }
     if (p.id === this.joyPointer) this.moveJoy(p);
     else if (p.id === this.lookPointer) {
       const R = LOOK_R * this.u;
@@ -167,6 +217,12 @@ export class UIScene extends Phaser.Scene {
   }
 
   private onUp(p: Phaser.Input.Pointer) {
+    if (p.id === this.aimPointer) {
+      this.aimPointer = null;
+      if (!controls.aim.cancel && controls.aim.k > 0.05) controls.throwNow = true;
+      controls.aim.active = false;
+      return;
+    }
     if (p.id === this.joyPointer) {
       this.joyPointer = null;
       controls.joyX = 0; controls.joyY = 0; controls.sprint = false;
@@ -203,6 +259,80 @@ export class UIScene extends Phaser.Scene {
     }
     this.edgeText.setVisible(true).setPosition(cx, cy + 1).setText(ic.kind === '!' ? '!' : '?')
       .setColor('#' + col.toString(16).padStart(6, '0'));
+  }
+
+  /** Interact and LEMPAR buttons, the aim drag, the quick slots (bottles, key). Local units, containers scaled by u. */
+  private drawActions() {
+    const u = this.u, { width: W } = this.scale;
+    const label = controls.interactLabel, on = !!label, info = 0x5f93a8;
+    const g = this.actG.clear();
+    g.fillStyle(0x0a0a0a, 0.55).fillCircle(0, 0, ACT_R);
+    g.lineStyle(3, on ? info : 0xd8d4c8, on ? 0.95 : 0.3).strokeCircle(0, 0, ACT_R);
+    g.lineStyle(4, on ? info : 0xd8d4c8, on ? 1 : 0.35);
+    if (label === 'SEMBUNYI' || label === 'KELUAR' || label === 'KABUR') {
+      // door
+      g.strokeRect(-14, -30, 28, 38); g.lineBetween(0, -30, 0, 8);
+      g.fillStyle(on ? info : 0xd8d4c8, 1).fillRect(-6, -12, 3, 5).fillRect(3, -12, 3, 5);
+    } else {
+      // hand
+      g.beginPath(); g.moveTo(-14, -24); g.lineTo(-14, -2); g.lineTo(-10, 8); g.lineTo(10, 8); g.lineTo(14, -6); g.lineTo(14, -16); g.strokePath();
+      g.lineBetween(-5, -30, -5, -6); g.lineBetween(4, -28, 4, -6);
+    }
+    (this.actBtn.getByName('label') as Phaser.GameObjects.Text).setText(label || 'AKSI').setColor(on ? '#5f93a8' : TEXT).setAlpha(on ? 1 : 0.4);
+
+    const has = controls.bottles > 0 && !controls.hidden, aiming = this.aimPointer !== null, sound = 0xc9a14a;
+    const t = this.throwG.clear();
+    t.fillStyle(0x0a0a0a, 0.55).fillCircle(0, 0, BTN_R);
+    t.lineStyle(3, aiming ? sound : 0xd8d4c8, aiming ? 0.95 : has ? 0.7 : 0.25).strokeCircle(0, 0, BTN_R);
+    const ic = aiming ? sound : 0xd8d4c8, ia = has ? 1 : 0.35;
+    for (let i = 0; i < 6; i++) { const a = Math.PI * (1.15 + i * 0.13); t.fillStyle(ic, ia).fillCircle(Math.cos(a) * 16 + 2, Math.sin(a) * 16 - 2, 1.8); }
+    t.fillStyle(ic, ia).fillRect(-16, -8, 7, 13).fillRect(-14.5, -13, 4, 5);
+    (this.throwBtn.getByName('label') as Phaser.GameObjects.Text).setAlpha(has ? 1 : 0.4).setColor(aiming ? '#c9a14a' : TEXT);
+    const sg = this.slotG.clear();
+    if (aiming) {
+      const a = controls.aim, col = a.cancel ? 0x9a978f : sound;
+      sg.lineStyle(3 * u, col, 0.7).lineBetween(this.throwBtn.x, this.throwBtn.y, this.aimKnob.x, this.aimKnob.y);
+      sg.fillStyle(0xd8d4c8, 0.35).fillCircle(this.aimKnob.x, this.aimKnob.y, 20 * u);
+    }
+
+    // quick slots on the right edge (mockup v3): bottles, key
+    const k = HUD * u, sx = W - 74 * k, sy0 = (440 + (280 - 440) * HUD) * u;   // mockup v3: scaled x1.25 around y = 440
+    const slots: { draw: (cx: number, cy: number) => void; count?: string; on: boolean }[] = [
+      { on: controls.bottles > 0, count: `x${controls.bottles}`, draw: (cx, cy) => {
+        sg.fillStyle(0x6f8f77, controls.bottles > 0 ? 1 : 0.25);
+        const c = Math.cos(-0.7), s = Math.sin(-0.7), pts = [[-6, -12], [6, -12], [6, 10], [-6, 10]].map(([x, y]) => new Phaser.Math.Vector2(cx + (x * c - y * s) * u, cy + (x * s + y * c) * u));
+        sg.fillPoints(pts, true);
+        const nk = [[-3, -18], [3, -18], [3, -11], [-3, -11]].map(([x, y]) => new Phaser.Math.Vector2(cx + (x * c - y * s) * u, cy + (x * s + y * c) * u));
+        sg.fillPoints(nk, true);
+      } },
+      { on: controls.hasKey, draw: (cx, cy) => {
+        if (!controls.hasKey) return;
+        sg.fillStyle(0xc9a14a, 1).fillCircle(cx - 9 * u, cy, 7 * u).fillRect(cx - 3 * u, cy - 2.5 * u, 18 * u, 5 * u).fillRect(cx + 9 * u, cy + 2 * u, 4 * u, 5 * u);
+        sg.fillStyle(0x0a0a0a, 1).fillCircle(cx - 9 * u, cy, 2.5 * u);
+      } },
+    ];
+    let txt = '';
+    slots.forEach((sl, i) => {
+      const y = sy0 + i * 62 * k;
+      sg.fillStyle(0x0a0a0a, 0.55).fillRoundedRect(sx, y, 52 * k, 52 * k, 8 * k);
+      sg.lineStyle(2 * u, 0xd8d4c8, sl.on ? 0.55 : 0.25).strokeRoundedRect(sx, y, 52 * k, 52 * k, 8 * k);
+      sl.draw(sx + 26 * k, y + 26 * k);
+      if (i === 0) { txt = sl.count ?? ''; this.slotText.setPosition(sx + 50 * k, y + 50 * k).setAlpha(sl.on ? 1 : 0.4); }
+    });
+    this.slotText.setText(txt);
+  }
+
+  /** Mission complete (GDD 11, simplified for the prototype). */
+  private showWin() {
+    const w = controls.won!, { width: W, height: H } = this.scale, u = this.u;
+    const bg = this.add.graphics().fillStyle(0x000000, 0.72).fillRect(0, 0, W, H);
+    const m = Math.floor(w.time / 60), s = Math.floor(w.time % 60);
+    const title = this.add.text(W / 2, H * 0.36, 'BERHASIL KELUAR', { fontFamily: 'sans-serif', fontStyle: 'bold', fontSize: `${Math.round(44 * u)}px`, color: TEXT }).setOrigin(0.5);
+    const stats = this.add.text(W / 2, H * 0.48, `Waktu ${m}:${String(s).padStart(2, '0')}   ·   Tertangkap ${w.caught}×`, { fontFamily: 'sans-serif', fontSize: `${Math.round(20 * u)}px`, color: TEXT }).setOrigin(0.5);
+    const again = this.add.text(W / 2, H * 0.62, 'MAIN LAGI', { fontFamily: 'sans-serif', fontStyle: 'bold', fontSize: `${Math.round(22 * u)}px`, color: '#5f93a8', backgroundColor: '#0a0a0a', padding: { x: 24 * u, y: 12 * u } })
+      .setOrigin(0.5).setInteractive({ useHandCursor: true });
+    again.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, () => window.location.reload());
+    this.winBox.add([bg, title, stats, again]).setVisible(true).setDepth(100);
   }
 
   update() {
@@ -252,6 +382,8 @@ export class UIScene extends Phaser.Scene {
     cg.strokePath();
     (this.crouchBtn.getByName('label') as Phaser.GameObjects.Text).setAlpha(cr ? 1 : 0.5);
 
+    this.drawActions();
+
     // pursuit: pulsing red screen edge (GDD 5.5); caught: short red flash
     const { width: W, height: H } = this.scale;
     const t = controls.clock;
@@ -264,7 +396,8 @@ export class UIScene extends Phaser.Scene {
     const flash = 1 - (t - controls.caughtAt) / 0.45;
     if (flash > 0) this.seenEdge.fillStyle(0xb5473f, 0.4 * flash).fillRect(0, 0, W, H);
     const mt = t - controls.messageAt;
-    this.message.setText(controls.message).setAlpha(mt < 0 ? 0 : mt < 1.6 ? 1 : Math.max(0, 1 - (mt - 1.6) / 0.6));
+    // no toast over the win overlay (the game clock stops there, so an old message would never fade)
+    this.message.setText(controls.message).setAlpha(controls.won || mt < 0 ? 0 : mt < 1.6 ? 1 : Math.max(0, 1 - (mt - 1.6) / 0.6));
 
     // health bar (top-left, mockup v3)
     const k = HUD * u, hb = this.hud.clear();
@@ -275,6 +408,18 @@ export class UIScene extends Phaser.Scene {
     hb.fillStyle(0x000000, 0.55).fillRoundedRect(28 * k, 70 * k, 180 * k, 12 * k, 6 * k);
     const sv = controls.stamina / 100;
     if (sv > 0.01) hb.fillStyle(0x6e9a8f, controls.exhausted ? 0.45 : 1).fillRoundedRect(30 * k, 72 * k, 176 * k * sv, 8 * k, Math.min(4 * k, 88 * k * sv));
+
+    // hiding in a wardrobe: dark edges, like looking out through the gap of the door
+    if (controls.hidden) {
+      for (let i = 0; i < 6; i++) this.seenEdge.lineStyle(40 * u, 0x000000, 0.16).strokeRect(i * 18 * u, i * 18 * u, W - i * 36 * u, H - i * 36 * u);
+    }
+    if (controls.objective !== this.shownObjective) {
+      this.shownObjective = controls.objective;
+      this.objective.setText(controls.objective);
+      const ow = this.objective.width + 40 * u, oh = 48 * u;
+      this.objectiveBg.clear().fillStyle(0x000000, 0.5).fillRoundedRect(W / 2 - ow / 2, 42 * u - oh / 2, ow, oh, 10 * u);
+    }
+    if (controls.won && !this.winBox.visible) this.showWin();
 
     this.drawEdgeIcon();
     this.fps.setText(`${Math.round(this.game.loop.actualFps)} FPS`);

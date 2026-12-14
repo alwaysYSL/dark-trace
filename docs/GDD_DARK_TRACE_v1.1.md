@@ -367,8 +367,8 @@ Perpindahan state [USULAN Phase 2]:
 
 - **Di balik barang (setelah playtest 2B).** Jongkok di samping barang rendah (≤ 14 u dari tepinya: kardus, peti, sofa, kasur, meja dapur, meja TV, bak mandi, lemari, meja makan) membuat barang itu menghalangi pandangan penjaga ke pemain, juga di dalam sorotan senternya, selama barang itu ada di antara penjaga dan pemain. Penjaga yang sudah dekat (≤ 1 C antar tepi badan) bisa melihat dari atas barang. Cahaya senter pemain tetap bisa terlihat. Barang yang sedang melindungi diberi garis biru tipis.
 - **Bayangan adalah tempat sembunyi utama.** Senter mati + jongkok di area gelap: penjaga hanya bisa melihat pemain dari 64 u (1 C), kecuali sorotan senternya mengenai pemain. Pemain harus membaca arah sorotan penjaga dan menghindarinya.
-- **Lemari (`E2_wardrobe`) untuk memutus pengejaran.** Apartemen punya 5 lemari. Dekat pintu lemari (≤ 0,8 C), tombol Interact menjadi **SEMBUNYI**. Di dalam lemari pemain tidak terlihat, senter mati otomatis, dan pemain hanya melihat radius dekat di depan pintu lemari. Tekan lagi untuk keluar.
-- Kalau penjaga **melihat** pemain masuk lemari (penjaga punya LOS ke pemain dan meter ≥ 35 saat itu), penjaga membuka lemari dan pemain tertangkap. Kalau tidak, pemain aman. Penjaga yang sedang Search tidak memeriksa lemari secara acak di Phase 2.
+- **Lemari (`E2_wardrobe`) untuk memutus pengejaran.** Apartemen punya 4 lemari. Dekat pintu lemari (≤ 40 u dari titik di depan pintunya), tombol Interact menjadi **SEMBUNYI** dan lemari diberi garis biru. Di dalam lemari pemain tidak terlihat, tidak bisa berjalan, senter mati otomatis, layar digelapkan dengan vignette, dan pemain hanya melihat radius dekat di depan pintu lemari. Tombol berubah menjadi **KELUAR**.
+- Kalau penjaga **melihat** pemain masuk lemari (penjaga melihat pemain dan meter ≥ 35, atau sedang Pursuit dan melihat pemain), penjaga datang, membuka lemari dan menarik pemain keluar: tertangkap seperti biasa (5.3). Kalau tidak, pemain aman, juga saat penjaga menghadap lemari dengan senternya. Penjaga yang sedang Search tidak memeriksa lemari secara acak di Phase 2. [2C: diimplementasikan]
 
 ### 5.5 Umpan balik ke pemain [USULAN Phase 2]
 
@@ -408,6 +408,7 @@ Phase 2 hanya memakai **botol kaca** (`G1_glass_bottle`) [USULAN]:
 - Tekan lalu seret dari tombol **LEMPAR** untuk membidik. Garis lintasan dan lingkaran titik jatuh tampil, jarak maksimal 6 C (384 u). Lepas untuk melempar, seret kembali ke tombol untuk batal.
 - Animasi lempar memakai IK rig: tangan kanan ke belakang bahu (0,15 detik), lalu ayun ke depan dan lepas (0,12 detik).
 - Botol melambung di atas furnitur, berhenti dan pecah kalau mengenai dinding. Botol pecah menimbulkan suara 10 C (Bagian 5.1 B), lalu pecahan kaca tetap ada sebagai tanda.
+- Implementasi 2C: botol ada di kamar mandi dan ruang kerja. Suara pecah bernilai 80 di meter pendengaran, jadi penjaga yang mendengarnya langsung Investigating ke titik pecah. Botol dilepas pada 85% ayunan. Keyboard: E untuk ambil, T untuk melempar 260 u ke depan.
 
 ### 6.2 Environmental Distraction
 
@@ -746,6 +747,12 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
 - **2C: Sembunyi, pengalihan, tujuan**
   - Lemari (5.4) dan botol (6.1).
   - **Objektif minimal (dimajukan dari MVP):** kunci di 1 dari 3 titik acak (gudang NW, laundry, gudang SE), lalu keluar lewat pintu utama di ujung utara koridor. Mengambil kunci membuat checkpoint baru.
+  - Status 2C:
+    - ✔ Lemari: SEMBUNYI / KELUAR, aman kalau tidak terlihat, ditarik keluar kalau terlihat masuk (5.4).
+    - ✔ Botol: 2 botol, AMBIL, bidik dengan menyeret tombol LEMPAR (garis lintasan + lingkaran titik jatuh, seret kembali untuk batal), animasi lempar dengan IK lengan kanan, pecahan kaca, penjaga menyelidiki (6.1).
+    - ✔ Kunci dan pintu keluar: teks objektif di atas layar, quick slot botol dan kunci, pintu terkunci tanpa kunci ("Pintu terkunci"), checkpoint di titik kunci (kunci tetap dibawa setelah health habis), layar **BERHASIL KELUAR** dengan waktu, jumlah tertangkap dan tombol MAIN LAGI.
+    - ✔ Tombol AKSI di HUD (label berubah: AMBIL / SEMBUNYI / KELUAR / KABUR) dan tombol LEMPAR di atasnya.
+    - ✔ Uji otomatis: ditambah 7 skenario 2C (ambil botol, lempar dan penjaga menyelidiki, lemari tanpa terlihat, lemari terlihat lalu ditarik keluar, pintu terkunci, checkpoint kunci, misi selesai). Semua tunggu di uji juga dibatasi waktu nyata, karena jam game berhenti setelah misi selesai.
 - Ditunda: environmental detection, penjaga yang mengenali umpan berulang, tipe musuh lain, kaleng/radio sebagai barang lempar.
 
 **Phase 3 — Survival System**

@@ -1,4 +1,4 @@
-// Headless checks for the guard AI and movement (GDD 4.1, 5.1, 5.2, 5.3). Runs the real build (dist/).
+// Headless checks for the guard AI, movement and the 2C mission (GDD 4.1, 5.1-5.4, 6.1, 16). Runs the real build (dist/).
 // Each scenario places the player and the guard, lets the game run, and checks the guard's state.
 // Usage: npm run build && node tools/ai_test.cjs   (requires playwright). Exit code 1 if a check fails.
 const path = require('path');
@@ -31,6 +31,8 @@ const server = http.createServer((req, res) => {
     const s = window.game.scene.getScene('Game'), c = window.__controls;
     c.flashlight = o.flash; c.health = 100; c.crouch = !!o.crouch; c.stamina = 100; c.exhausted = false;
     s.noiseRings = [];
+    if (s.hiddenIn) s.leaveWardrobe();
+    c.bottles = o.bottles ?? 0; s.throwT = -1; c.aim.active = false; c.interact = false;
     Object.assign(s.player, o.player, { vx: 0, vy: 0, kx: 0, ky: 0, immune: 0 });
     const g = s.guard;
     g.reset();
@@ -46,16 +48,20 @@ const server = http.createServer((req, res) => {
   });
   /** Wait (game time, at most `limit` s) until the guard is in one of `states`. */
   const waitFor = async (states, limit) => {
-    const t0 = (await state()).clock;
+    const t0 = (await state()).clock, w0 = Date.now();
     for (;;) {
       const st = await state();
       if (states.includes(st.state)) return { ...st, after: +(st.clock - t0).toFixed(2) };
-      if (st.clock - t0 > limit) return { ...st, after: null };
+      if (st.clock - t0 > limit || Date.now() - w0 > limit * 15000 + 3000) return { ...st, after: null };
       await page.waitForTimeout(60);
     }
   };
   /** Wait `ms` of game time: the game clock runs slower than the wall clock when the frame rate is low (headless). */
-  const wait = async (ms) => { const t0 = (await state()).clock; while ((await state()).clock - t0 < ms / 1000) await page.waitForTimeout(30); };
+  // capped in wall time too: the game clock stops once the mission is complete
+  const wait = async (ms) => {
+    const t0 = (await state()).clock, w0 = Date.now();
+    while ((await state()).clock - t0 < ms / 1000 && Date.now() - w0 < ms * 15 + 3000) await page.waitForTimeout(30);
+  };
   const hold = async (keys, ms) => { for (const k of keys) await page.keyboard.down(k); await wait(ms); for (const k of keys) await page.keyboard.up(k); };
 
   // 1. In the guard's beam, close: suspicious quickly, then pursuit (meter 150/s near, 60/s far)
@@ -86,7 +92,7 @@ const server = http.createServer((req, res) => {
   // 5. Pursuit -> caught: health 100 -> 65, knocked back, guard keeps chasing
   await setup({ flash: true, player: { x: 180, y: 300, face: -Math.PI / 2 }, guard: { x: 180, y: 160, face: Math.PI / 2 }, state: 'pursuit' });
   const t5 = (await state()).clock;
-  for (;;) { r = await state(); if (r.health < 100 || r.clock - t5 > 4) break; await page.waitForTimeout(50); }
+  for (const w0 = Date.now(); Date.now() - w0 < 60000;) { r = await state(); if (r.health < 100 || r.clock - t5 > 4) break; await page.waitForTimeout(50); }
   check('pursuit: caught, health 65', r.health === 65, r);
   r = await state();
   check('... guard still in pursuit', r.state === 'pursuit', r);
@@ -108,7 +114,7 @@ const server = http.createServer((req, res) => {
   await setup({ flash: true, player: { x: 180, y: 300, face: -Math.PI / 2 }, guard: { x: 180, y: 240, face: Math.PI / 2 }, state: 'pursuit' });
   await page.evaluate(() => { window.__controls.health = 30; });
   const t7 = (await state()).clock;
-  for (;;) { r = await state(); if (r.health === 100 || r.clock - t7 > 4) break; await page.waitForTimeout(50); }
+  for (const w0 = Date.now(); Date.now() - w0 < 60000;) { r = await state(); if (r.health === 100 || r.clock - t7 > 4) break; await page.waitForTimeout(50); }
   const pl = await page.evaluate(() => { const p = window.game.scene.getScene('Game').player; return { x: Math.round(p.x), y: Math.round(p.y) }; });
   check('health 0: back to the checkpoint, health 100, guard patrolling', r.health === 100 && r.state === 'patrol' && pl.x === 180 && pl.y === 690, { ...r, player: pl });
 
@@ -223,6 +229,93 @@ const server = http.createServer((req, res) => {
   check('6 px push: inside the dead zone', j1.x === 0, j1);
   check('50 px push: partial walk, no sprint', j2.x > 0.3 && j2.x < 0.6 && !j2.sprint, j2);
   check('150 px push: sprint', j3.x === 1 && j3.sprint, j3);
+
+  // ---- Phase 2C: bottles, wardrobes, key and exit
+  const ctl = () => page.evaluate(() => { const c = window.__controls, s = window.game.scene.getScene('Game');
+    return { label: c.interactLabel, bottles: c.bottles, hidden: c.hidden, hasKey: c.hasKey, won: !!c.won, health: c.health, objective: c.objective, shards: s.mission.shards, msg: c.message,
+      px: Math.round(s.player.x), py: Math.round(s.player.y), state: s.guard.state }; });
+  const press = async () => { await page.keyboard.press('KeyE'); await wait(150); };
+
+  // 17. Pick up a bottle
+  await setup({ flash: true, player: { x: 0, y: 285, face: -Math.PI / 2 }, guard: { x: 800, y: -100, face: 0 } });
+  await wait(200);
+  let c = await ctl();
+  check('next to a bottle: button says AMBIL', c.label === 'AMBIL', c);
+  await press();
+  c = await ctl();
+  check('... picked up: 1 bottle', c.bottles === 1, c);
+
+  // 18. A bottle thrown into the kitchen breaks and the guard in the living room comes to look
+  await setup({ flash: false, bottles: 1, player: { x: 180, y: 40, face: 0 }, guard: { x: 450, y: 330, face: 0 } });
+  await page.evaluate(() => { Object.assign(window.__controls.aim, { active: true, dx: 1, dy: 0, k: 0.62, cancel: false }); });
+  await wait(300);
+  await page.screenshot({ path: path.join(outDir, '21_throw_aim.png') });
+  await page.evaluate(() => { const c = window.__controls; c.aim.active = false; c.throwNow = true; });
+  r = await waitFor(['investigating'], 3);
+  c = await ctl();
+  check('thrown bottle breaks: 0 bottles, glass on the floor, guard investigates', r.after !== null && c.bottles === 0 && c.shards >= 1, { ...r, ...c });
+  await wait(1500);
+  r = await state();
+  check('... the guard goes toward the kitchen', r.gy < 300, r);
+
+  // 19. Hidden in a wardrobe the guard didn't see: not noticed, even facing it with the flashlight
+  const ward = await page.evaluate(() => window.game.scene.getScene('Game').mission.wardrobes.map((w) => w.front));
+  const wb = ward.find((f) => f.x > 700 && f.y > 200 && f.y < 400);   // bedroom wardrobe
+  await setup({ flash: true, player: { x: wb.x, y: wb.y, face: 0 }, guard: { x: 690, y: 150, face: -Math.PI / 2 } });
+  await wait(150);
+  c = await ctl();
+  check('in front of a wardrobe: button says SEMBUNYI', c.label === 'SEMBUNYI', c);
+  await press();
+  await page.evaluate(([x, y]) => { const g = window.game.scene.getScene('Game').guard; g.face = Math.atan2(y - g.y, x - g.x); }, [wb.x, wb.y]);
+  await wait(1500);
+  r = await state(); c = await ctl();
+  check('hidden, unseen: the guard looking at the wardrobe notices nothing', c.hidden && r.state === 'patrol' && r.meter === 0, { ...r, ...c });
+  await page.screenshot({ path: path.join(outDir, '22_wardrobe.png') });
+  await press();
+  c = await ctl();
+  check('... KELUAR leaves the wardrobe', !c.hidden, c);
+
+  // 20. Seen getting in: the guard comes and pulls the player out
+  await setup({ flash: true, player: { x: wb.x, y: wb.y, face: 0 }, guard: { x: wb.x - 160, y: wb.y - 40, face: 0.25 }, state: 'pursuit' });
+  await wait(100);
+  await press();
+  c = await ctl();
+  check('seen getting in: hidden, guard chasing', c.hidden && c.state === 'pursuit', c);
+  const t20 = (await state()).clock;
+  for (const w0 = Date.now(); Date.now() - w0 < 75000;) { c = await ctl(); r = await state(); if (c.health < 100 || r.clock - t20 > 5) break; await page.waitForTimeout(50); }
+  check('... pulled out: health 65, not hidden', c.health === 65 && !c.hidden, c);
+
+  // 21. The exit is locked without the key
+  const door = await page.evaluate(() => window.game.scene.getScene('Game').mission.doorCentre());
+  await setup({ flash: true, player: { x: door.x, y: door.y + 30, face: -Math.PI / 2 }, guard: { x: 800, y: 600, face: 0 } });
+  await wait(150);
+  c = await ctl();
+  check('at the exit: button says KABUR', c.label === 'KABUR', c);
+  await press();
+  c = await ctl();
+  check('... locked without the key', !c.won && /terkunci/.test(c.msg), c);
+
+  // 22. Take the key: objective changes, checkpoint there; caught to 0 health -> back at the key spot with the key
+  const key = await page.evaluate(() => { const k = window.game.scene.getScene('Game').mission.key; return { x: k.x, y: k.y }; });
+  await setup({ flash: true, player: { x: key.x, y: key.y + 25, face: -Math.PI / 2 }, guard: { x: 800, y: 600, face: 0 } });
+  await wait(150);
+  await press();
+  c = await ctl();
+  check('key picked up: objective is the exit', c.hasKey && /Keluar/.test(c.objective), c);
+  await setup({ flash: true, player: { x: 180, y: 300, face: -Math.PI / 2 }, guard: { x: 180, y: 240, face: Math.PI / 2 }, state: 'pursuit' });
+  await page.evaluate(() => { window.__controls.health = 30; });
+  const t22 = (await state()).clock;
+  for (const w0 = Date.now(); Date.now() - w0 < 60000;) { c = await ctl(); r = await state(); if (c.health === 100 || r.clock - t22 > 4) break; await page.waitForTimeout(50); }
+  check('health 0 after the key: back at the key checkpoint, key kept', c.health === 100 && c.hasKey && Math.hypot(c.px - key.x, c.py - key.y - 25) < 3, { ...c, key });
+
+  // 23. With the key at the exit: out
+  await setup({ flash: true, player: { x: door.x, y: door.y + 30, face: -Math.PI / 2 }, guard: { x: 800, y: 600, face: 0 } });
+  await wait(150);
+  await press();
+  await page.waitForTimeout(400);
+  c = await ctl();
+  check('with the key at the exit: mission complete', c.won, c);
+  await page.screenshot({ path: path.join(outDir, '23_escaped.png') });
 
   console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'no page errors');
   console.log(failed ? `${failed} check(s) failed` : 'all checks passed');
