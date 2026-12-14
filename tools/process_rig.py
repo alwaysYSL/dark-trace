@@ -82,6 +82,81 @@ def crop_save(arr: np.ndarray, mask: np.ndarray, pivot_px, scale: float, name: s
     }
 
 
+def register(src: np.ndarray, dst: np.ndarray):
+    """Find scale s and offset t so that src mask (x, y) * s + t best overlaps dst mask (IoU).
+    Both masks are on canvases of the same size. Works on a 256 px copy."""
+    n = 256
+    small = lambda m: np.array(Image.fromarray(m.astype(np.uint8) * 255).resize((n, n), Image.BILINEAR)) > 127
+    a, b = small(src), small(dst)
+    ay, ax = np.nonzero(a); by, bx = np.nonzero(b)
+    ca, cb = np.array([ax.mean(), ay.mean()]), np.array([bx.mean(), by.mean()])
+    best = (-1, 1, np.zeros(2))
+    for s in np.arange(0.85, 1.21, 0.01):
+        for dx in range(-8, 9):
+            for dy in range(-8, 9):
+                t = cb - ca * s + (dx, dy)
+                xs = np.round(ax * s + t[0]).astype(int); ys = np.round(ay * s + t[1]).astype(int)
+                ok = (xs >= 0) & (xs < n) & (ys >= 0) & (ys < n)
+                moved = np.zeros_like(b); moved[ys[ok], xs[ok]] = True
+                iou = (moved & b).sum() / (moved | b).sum()
+                if iou > best[0]:
+                    best = (iou, s, t)
+    iou, s, t = best
+    return s, t * (src.shape[1] / n), iou
+
+
+def skin_mask(a: np.ndarray) -> np.ndarray:
+    r, g, b, al = (a[..., i].astype(int) for i in range(4))
+    return (al > 128) & (r > 150) & (r - g > 25) & (g - b > 5) & (r - b > 45)
+
+
+def blob(mask: np.ndarray, seed) -> np.ndarray:
+    """Connected component of `mask` containing `seed` (x, y)."""
+    im = Image.fromarray(mask.astype(np.uint8) * 255).copy()  # copy: fromarray may share a read-only buffer
+    ImageDraw.floodfill(im, (int(seed[0]), int(seed[1])), 128)
+    return np.array(im) == 128
+
+
+def fist(a: np.ndarray, side: str) -> np.ndarray:
+    """Mask of the fist on one side: the skin blob that reaches furthest out (L = up, R = down)."""
+    m = skin_mask(a)
+    ys, xs = np.nonzero(m)
+    i = ys.argmin() if side == "L" else ys.argmax()
+    return blob(m, (xs[i], ys[i]))
+
+
+def build_hang(c, size, masks, scale, origin):
+    """Hanging-arm sprites. The hang images are drawn at their own scale and position, so each is
+    matched to the relaxed pose by its fist (size and centre), and the relaxed pose is matched
+    to the neutral torso + head. At rest the fist then sits exactly where it is in the relaxed pose."""
+    relaxed = load_on_canvas(RAW / f"{c}_relaxed.png", size)
+    rs, rt, iou = register(mask_of(relaxed), masks["torso"] | masks["head"])
+    print(f"{c}: relaxed -> neutral scale {rs:.2f}, offset {rt.round(1)}, IoU {iou:.2f}")
+    out = {}
+    for side in "LR":
+        hang = load_on_canvas(RAW / f"{c}_arm_hang_{side}.png", size)
+        fr, fh = fist(relaxed, side), fist(hang, side)
+        k = math.sqrt(fr.sum() / fh.sum())
+        cr = np.array([np.nonzero(fr)[1].mean(), np.nonzero(fr)[0].mean()])
+        ch = np.array([np.nonzero(fh)[1].mean(), np.nonzero(fh)[0].mean()])
+        # hang -> relaxed: x' = k*x + (cr - k*ch); relaxed -> neutral: x'' = rs*x' + rt
+        s = k * rs
+        t = rs * (cr - k * ch) + rt
+        print(f"  {side}: hang scale {k:.2f} (fist {fh.sum()} -> {fr.sum()} px)")
+        im = Image.fromarray(hang)
+        im = im.transform(size, Image.AFFINE, (1 / s, 0, -t[0] / s, 0, 1 / s, -t[1] / s), Image.BICUBIC)
+        arr = np.array(im); m = mask_of(arr)
+        ys, xs = np.nonzero(m)
+        # shoulder: centre of the rounded back end (rearmost 22% along the facing axis)
+        x0, x1 = xs.min(), xs.max()
+        back = xs < x0 + (x1 - x0) * 0.22
+        shoulder = np.array([xs[back].mean() + (x1 - x0) * 0.04, ys[back].mean()])
+        part = crop_save(arr, m, shoulder, scale, f"{c}_arm_hang_{side}")
+        part["pos"] = [round(float((shoulder[0] - origin[0]) * scale), 2), round(float((shoulder[1] - origin[1]) * scale), 2)]
+        out[side] = part
+    return out
+
+
 def build_character(c: str, debug: ImageDraw.ImageDraw, dx: int):
     neutral = Image.open(RAW / f"{c}_neutral.png")
     size = neutral.size
@@ -133,6 +208,11 @@ def build_character(c: str, debug: ImageDraw.ImageDraw, dx: int):
             "upperLen": round(float(np.linalg.norm(j["elbow"] - j["shoulder"]) * scale), 2),
             "lowerLen": round(float(np.linalg.norm(j["hand"] - j["elbow"]) * scale), 2),
         }
+
+    # hanging arms (empty hands): drawn on the relaxed-pose canvas, which is placed differently,
+    # so register the relaxed body onto the neutral torso + head first
+    if (RAW / f"{c}_relaxed.png").exists():
+        rig["hang"] = build_hang(c, size, masks, scale, origin)
 
     # legs: hip end on the left, toe on the right. Split into boot (never stretched, pivot at the heel)
     # and trousers (stretched between hip and heel, pivot at the hip end).
