@@ -44,6 +44,8 @@ export type Senses = {
   lightSamples: Vec[];
   /** the player's flashlight shines on the guard itself (from any side, at any distance the beam reaches) */
   inPlayerBeam?: boolean;
+  /** hiding in a wardrobe (GDD 5.4): the guard can't see or sense the player */
+  hidden?: boolean;
   /** the player can't be caught right now (just caught, or not in play) */
   immune: boolean;
   /** crouched behind low cover, as seen from (x, y): the cover blocks the line of sight */
@@ -83,6 +85,7 @@ export class Guard {
   private searchQueue: Vec[] = [];
   private searchFocus: Vec | null = null;   // something seen while searching: check it first
   private glanceT = 0;
+  private chaseHidden = false;
   private glanceAt: Vec = { x: 0, y: 0 };
   private stunT = 0;
   private alertT = 0;
@@ -94,10 +97,20 @@ export class Guard {
     Object.assign(this, { x: patrol[0].x, y: patrol[0].y, face: 0, speed: 0, state: 'patrol', meter: 0, peak: 0, target: 1, wait: 0 });
     this.gait = newGait();
     this.path = []; this.seenAgo = 99; this.stunT = 0; this.alertT = 0; this.searchQueue = []; this.glanceT = 0;
+    this.chaseHidden = false;
+  }
+
+  /** The guard saw the player get into a hiding place at `at` (GDD 5.4): it goes there and pulls them out. */
+  knowHidden(at: Vec) {
+    this.enter('pursuit');
+    this.lastSeen = { ...at };
+    this.chaseHidden = true;
+    this.seenAgo = 0;
   }
 
   /** What the guard notices this frame (GDD 5.1 A). Light, not just the view cone, decides the range. */
   perceive(s: Senses): Perception {
+    if (s.hidden) return { sees: false, rate: 0, close: false, light: null };
     const G = GUARD, dx = s.player.x - this.x, dy = s.player.y - this.y;
     const dist = Math.hypot(dx, dy), gap = dist - G.radius - s.playerRadius;
     const ang = Math.abs(angleDiff(Math.atan2(dy, dx), this.face));
@@ -136,6 +149,8 @@ export class Guard {
     const G = GUARD, ev: GuardEvents = {};
     if (this.frozen) { advanceGait(this.gait, 0, dt, 0); this.perception = { sees: false, rate: 0, close: false, light: null }; return ev; }
     const p = (this.perception = this.perceive(s));
+    if (this.chaseHidden && !s.hidden) this.chaseHidden = false;   // the player came out
+    if (this.chaseHidden) this.seenAgo = 0;                          // it knows where the player is
 
     // ---- detection meter
     if (p.sees) {
@@ -218,7 +233,10 @@ export class Guard {
         const reached = Math.hypot(this.lastSeen.x - this.x, this.lastSeen.y - this.y) < 12;
         if (this.seenAgo > G.pursuitLose || (reached && this.seenAgo > 0.3)) { this.enter('search'); break; }
         const gap = Math.hypot(s.player.x - this.x, s.player.y - this.y) - G.radius - s.playerRadius;
-        if (gap <= G.catchReach && !s.immune && this.stunT <= 0) { ev.caught = true; this.stunT = G.stun; }
+        // a hidden player is only caught by a guard that saw them get in (it opens the wardrobe)
+        if (gap <= G.catchReach && !s.immune && this.stunT <= 0 && (!s.hidden || this.chaseHidden)) {
+          ev.caught = true; this.stunT = G.stun; this.chaseHidden = false;
+        }
         break;
       }
       case 'search': {

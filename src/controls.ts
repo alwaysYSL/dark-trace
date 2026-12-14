@@ -34,4 +34,20 @@ export const controls = {
   message: '',
   messageAt: -99,
   clock: 0,
+  // ---- Phase 2C (GDD 5.4, 6.1, 13)
+  /** INTERAKSI pressed (button / E); the game scene clears it. */
+  interact: false,
+  /** label of the contextual button: AMBIL / SEMBUNYI / KELUAR / KABUR, '' when there is nothing nearby */
+  interactLabel: '',
+  /** throw aim from a drag on LEMPAR: direction (screen = world axes) and 0..1 of the max distance */
+  aim: { active: false, dx: 0, dy: 0, k: 0, cancel: false },
+  /** release of the aim drag outside the button: throw */
+  throwNow: false,
+  bottles: 0,
+  hasKey: false,
+  /** hiding in a wardrobe */
+  hidden: false,
+  objective: 'Cari kunci pintu keluar  0 / 1',
+  /** set when the player got out: time in seconds, times caught */
+  won: null as null | { time: number; caught: number },
 };

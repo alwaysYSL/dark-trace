@@ -133,3 +133,19 @@ export const patrol: Waypoint[] = [
 ];
 
 export const bounds: Rect = { x: L - 40, y: TOP - 40, w: R - L + 80, h: BOT - TOP + 80 };
+
+// ---- Phase 2C (GDD 5.4, 6.1, 16): items, objective, exit ----
+/** Glass bottles lying on the floor, picked up with AMBIL (GDD 6.1). */
+export const bottleSpots: Vec2[] = [
+  { x: 0, y: 250 },      // bathroom
+  { x: 300, y: 600 },    // study
+];
+/** The exit key is at one of these, chosen at random when the level starts. */
+export const keySpots: (Vec2 & { room: string })[] = [
+  { x: -100, y: -20, room: 'gudang barat laut' },
+  { x: 790, y: -60, room: 'ruang cuci' },
+  { x: 800, y: 640, room: 'gudang tenggara' },
+];
+/** The main door at the north end of the corridor (drawn on the outer wall). */
+export const exitDoor: Rect = { x: 145, y: TOP - WALL / 2, w: 70, h: WALL };
+type Vec2 = { x: number; y: number };
