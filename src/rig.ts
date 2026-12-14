@@ -7,7 +7,7 @@ import { FOOT_SPREAD, footForward, type Gait } from './gait';
 
 type PartImg = { key: string; origin: number[]; size: number[] };
 type ArmData = { upper: PartImg; lower: PartImg; shoulder: number[]; upperAngle: number; lowerAngle: number; upperLen: number; lowerLen: number };
-type HangData = { upper: PartImg; lower: PartImg; hand: PartImg; shoulder: number[]; elbow: number[]; wrist: number[] };
+type HangData = { upper: PartImg; lower: PartImg; hand: PartImg; shoulder: number[]; edge: number[]; slant: number; reach: number; cuff: number };
 type CharData = {
   parts: { torso: PartImg & { pos: number[] }; head: PartImg & { pos: number[] } };
   arms: { L: ArmData; R: ArmData };
@@ -42,22 +42,18 @@ const LEG_MAX = 0.75;                // largest angle between the legs and the f
 const LEG_TAU = 0.12;
 const TURN_STEP = 2.5;               // foot shuffle distance when turning on the spot
 const TURN_STEP_RATE = 6;            // shuffle phase per radian turned (one step per ~0.5 rad)
-// empty hands: hanging arm (upper arm, forearm, cuff + fist).
-const HANG_REST_BACK = 2;           // at rest the wrist sits this far behind the relaxed-pose sprite position
-const HANG_REST_ELBOW = 0.7;         // ... and the elbow moves back by this fraction of it
-const HANG_FWD = 7;                  // wrist moves this far forward at the front of the swing
-const HANG_BACK = 4;                 // ... and this far back at the back of the swing
-const HANG_IN = 1.2;                 // wrist moves slightly in toward the body when it swings forward
-const HANG_ELBOW_FOLLOW = 0.45;      // the elbow moves this fraction of the wrist offset
-// At the ends of the swing the hand rises toward the camera, so from above it looks bigger
-// (like the hands holding the flashlight). Height ~ 1 - cos(angle), i.e. ~ swing^2.
-// Base size of the hanging fist. The relaxed reference draws it at ~7% of the torso width; a real
-// fist seen from above is ~9 cm deep (hand breadth) vs ~48 cm shoulders, i.e. ~17%, and the
-// flashlight-grip hands are already ~7 units. 1.0 = relaxed-pose size.
-const HAND_SIZE = 1.4;
-const HAND_LIFT_FWD = 0.24;          // hand scale +24% at the front of the swing
-const HAND_LIFT_BACK = 0.1;          // +10% at the back (the hand rises less behind the body)
-const FOREARM_LIFT = 0.45;           // forearm widens by this fraction of the hand lift (wrist end rises)
+// empty hands: shoulder cap, sleeve and hand (cuff + fist). From above, a hanging arm is mostly under its own
+// shoulder: the cap stays put, and the sleeve and hand slide out from under its front edge as the arm swings
+// forward and back under it as the arm swings back. Nothing is stretched. The sprites are already sized
+// against the flashlight-grip arm by tools/process_rig.py.
+const HANG_REST = 0.8;               // sleeve showing between the cap and the cuff at rest
+const HANG_FWD = 5;                  // the hand moves this far forward at the front of the swing
+const HANG_BACK = 2.5;               // ... and this far back at the back of the swing (the cuff goes under the cap)
+const HANG_COVER = 1;                // sleeve and hand are cut off this far behind the cap's front edge (behind its rounded corner)
+// At the ends of the swing the hand rises toward the camera, so from above it looks a little bigger.
+// Height ~ 1 - cos(angle), i.e. ~ swing^2.
+const HAND_LIFT_FWD = 0.12;          // hand scale +12% at the front of the swing
+const HAND_LIFT_BACK = 0.05;         // +5% at the back (the hand rises less behind the body)
 // two-handed flashlight grip in front of the chest, clear of the chin
 const GRIP_R = { x: 25.5, y: 3 };
 const GRIP_L = { x: 24, y: -2.5 };
@@ -65,8 +61,8 @@ const ARM_EXTEND = 1.2;              // the upper arm may draw up to this much l
 const HELD_FWD = 2.5;                // the held item sits this far ahead of the hand so it is not covered
 const RAISE_TIME = 0.18;             // time to raise/lower the flashlight
 // The torso layer comes from the arms-out pose, so its shoulder caps are wider than the arms drawn
-// for the other poses. The arms are moved out until their outer edge lines up with the shoulder tip,
-// so the outline runs from the shoulder into the arm without a bump.
+// for the other poses. The arms are moved sideways until their outer edge lines up with the shoulder
+// tip, so the outline runs from the shoulder into the arm without a bump.
 const HANG_FLUSH = 0.9;              // hanging arm: its outer edge covers the shoulder tip by this much
 const GRIP_FLUSH = -1.2;             // grip arm (drawn under the torso): its outer edge stops this far inside the tip
 
@@ -121,7 +117,7 @@ export class CharacterRig {
       if (hang) {
         const u = this.d.hang[side].upper;
         const edge = Math.abs(this.d.hang[side].shoulder[1]) + u.size[1] * (side === 'L' ? u.origin[1] : 1 - u.origin[1]);
-        return sgn * Math.max(0, tip + HANG_FLUSH - edge);
+        return sgn * (tip + HANG_FLUSH - edge);
       }
       // grip arm: it points forward and in, so its outer edge at the shoulder is ~0.93 of its half width out
       const a = this.d.arms[side];
@@ -142,7 +138,7 @@ export class CharacterRig {
       R: { lo: img(this.d.arms.R.lower, 4), up: img(this.d.arms.R.upper, 5), d: this.d.arms.R },
     };
     this.torso = img(this.d.parts.torso, 6);
-    const hangImgs = (h: HangData) => ({ up: img(h.upper, 6.3), lo: img(h.lower, 6.5), hand: img(h.hand, 6.7) });
+    const hangImgs = (h: HangData) => ({ lo: img(h.lower, 6.3), hand: img(h.hand, 6.5), up: img(h.upper, 6.7) });
     this.hang = { L: hangImgs(this.d.hang.L), R: hangImgs(this.d.hang.R) };
     if (opts.radio) this.radio = img(data.items.I3_radio, 7);
     this.head = img(this.d.parts.head, 8);
@@ -253,7 +249,7 @@ export class CharacterRig {
       const bob = GRIP_BOB * ph2 * amp + 0.3 * Math.sin(t * 1.1) * idle;
       const target = (side: 'L' | 'R', grip: Vec) => {
         const h = this.d.hang[side], gp = toBody({ x: grip.x + bob, y: grip.y });
-        const rx = h.wrist[0] - HANG_REST_BACK, ry = h.wrist[1] + this.hangOut[side];
+        const rx = h.edge[0] + HANG_REST, ry = h.edge[1] + HANG_REST * h.slant + this.hangOut[side];   // wrist of the hanging arm at rest
         return { x: rx + (gp.x - rx) * e, y: ry + (gp.y - ry) * e };
       };
       this.solveArm('L', target('L', pose.leftHand ?? GRIP_L), placeBody);
@@ -279,35 +275,32 @@ export class CharacterRig {
   }
 
   /**
-   * Empty hand hanging at the side. Upper arm pivots at the shoulder, forearm at the elbow,
-   * cuff + fist at the wrist. Swinging moves the wrist forward/back; at both ends of the swing
-   * the hand is higher (closer to the camera), so the hand and the wrist end of the forearm grow.
-   * `out` moves the whole arm away from the body (breathing).
+   * Empty hand hanging at the side. The shoulder cap is fixed and drawn on top; the sleeve and the hand
+   * (cuff + fist) share one pivot at the wrist and slide along the sleeve, out from under the cap's front
+   * edge or back under it. What is behind that edge is cropped away, so nothing shows past the cap.
+   * The fist keeps its shape; at both ends of the swing it is higher (closer to the camera) and is
+   * drawn a little bigger. `out` moves the whole arm away from the body (breathing).
    */
   private hangArm(side: 'L' | 'R', sw: number, out: number, place: Place) {
     const h = this.d.hang[side], im = this.hang[side];
     const f = Math.max(sw, 0), b = Math.max(-sw, 0);
-    const inward = -Math.sign(h.wrist[1]), oy = -inward * out + this.hangOut[side];
-    const dx = f * HANG_FWD - b * HANG_BACK, dy = inward * f * HANG_IN;
-    const S = { x: h.shoulder[0], y: h.shoulder[1] + oy };
-    const E0 = { x: h.elbow[0], y: h.elbow[1] + oy }, W0 = { x: h.wrist[0], y: h.wrist[1] + oy };
-    const E = { x: E0.x - HANG_REST_BACK * HANG_REST_ELBOW + dx * HANG_ELBOW_FOLLOW, y: E0.y + dy * HANG_ELBOW_FOLLOW };
-    const W = { x: W0.x - HANG_REST_BACK + dx, y: W0.y + dy };
+    const oy = Math.sign(h.shoulder[1]) * out + this.hangOut[side];
+    // length of sleeve showing ahead of the cap's edge; below zero the cuff is under the cap
+    const v = clamp(HANG_REST + f * HANG_FWD - b * HANG_BACK, -h.cuff, h.reach);
+    const wrist = { x: h.edge[0] + v, y: h.edge[1] + v * h.slant + oy };
     const lift = 1 + HAND_LIFT_FWD * f * f + HAND_LIFT_BACK * b * b;
-    const hs = HAND_SIZE * lift;
-    const ang = (a: Vec, c: Vec) => Math.atan2(c.y - a.y, c.x - a.x);
-    const len = (a: Vec, c: Vec) => Math.hypot(c.x - a.x, c.y - a.y);
 
-    const upRot = ang(S, E) - ang(S, E0);
-    place(im.up, S, upRot);
-    im.up.setDisplaySize(h.upper.size[0] * len(S, E) / len(S, E0), h.upper.size[1]);
-
-    const loRot = ang(E, W) - ang(E0, W0);
-    place(im.lo, E, loRot);
-    im.lo.setDisplaySize(h.lower.size[0] * len(E, W) / len(E0, W0), h.lower.size[1] * (1 + (lift - 1) * FOREARM_LIFT));
-
-    place(im.hand, W, loRot);
-    im.hand.setDisplaySize(h.hand.size[0] * hs, h.hand.size[1] * hs);
+    place(im.up, { x: h.shoulder[0], y: h.shoulder[1] + oy }, 0);
+    place(im.lo, wrist, 0);
+    place(im.hand, wrist, 0);
+    im.hand.setDisplaySize(h.hand.size[0] * lift, h.hand.size[1] * lift);
+    const crop = (image: Phaser.GameObjects.Image, part: PartImg, scale: number) => {
+      const px = image.frame.width / part.size[0];   // texture pixels per world unit
+      const x = clamp((part.origin[0] * part.size[0] - (v + HANG_COVER) / scale) * px, 0, image.frame.width);
+      image.setCrop(x, 0, image.frame.width - x, image.frame.height);
+    };
+    crop(im.lo, h.lower, 1);
+    crop(im.hand, h.hand, lift);
   }
 
   /**

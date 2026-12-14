@@ -6,6 +6,8 @@ For each character (P = player, G = guard):
 - Joints are found from the layers themselves: shoulder = arm end nearest the body,
   elbow = far end of the upper arm, hand socket = near the far end of the forearm.
 - The forearm is trimmed at the elbow, so it doesn't stick out behind the elbow when bent.
+- The hanging arms (empty hands) are re-proportioned against the flashlight-grip arms and cut into
+  shoulder cap, sleeve and hand (see "hanging arm" below).
 - Each part is cropped and saved to assets/sprites/rig/ at PX_PER_UNIT.
 - assets/rig/rig.json stores, per part, the pivot (sprite origin) and its local position
   in world units, with +x = facing direction and the character origin at the shoulder centre.
@@ -125,51 +127,191 @@ def fist(a: np.ndarray, side: str) -> np.ndarray:
     return blob(m, (xs[i], ys[i]))
 
 
-# Hanging arm split, as fractions of the arm length (shoulder end = 0, fingertips = 1),
-# measured from the width profile of the hang images: shoulder cap + upper arm 0-0.57,
-# forearm 0.57-0.76 (narrows to the cuff), cuff + fist 0.76-1.
-HANG_ELBOW = 0.57
-HANG_WRIST = 0.76
-HANG_FEATHER = 0.04   # overlap between pieces; the piece in front fades in over it
+# ---- hanging arm (empty hand) ----
+# The hang art is drawn in perspective: a wide shoulder cap near the camera, a thin sleeve and a small
+# fist far below it. It is also registered to the relaxed pose, whose fist is smaller still. The rest of
+# the rig is drawn flat, so next to the flashlight-grip arm the hanging arm looked thin and its fist tiny.
+# The arm is therefore re-proportioned against the grip arm of the same side (see reproportion), and cut
+# into three pieces: shoulder cap, sleeve and hand (cuff + fist). In the rig the cap stays on the shoulder
+# and the sleeve and hand slide out from under its front edge, the way a hanging arm looks from above.
+HANG_WRIST = 0.76         # the cuff starts here, as a fraction of the drawn arm length (shoulder end = 0, fingertips = 1)
+HANG_FIST_AREA = 0.85     # fist skin area, as a fraction of the grip hand's skin area (a closed fist is a little smaller)
+HANG_CAP_LENGTH = 1.0     # length scale of the shoulder cap (its width is scaled to the grip arm's sleeve)
+HANG_BLEND = 0.08         # the width scale goes from the cap's to the sleeve's over this much of the arm, at the cap's front
+HANG_SLEEVE = 6.0         # length of the sleeve between cap and cuff with the arm fully out, world units
+HANG_SLANT = 0.25         # the sleeve points in toward the body by at most this much per unit of length
+HANG_EDGE = 0.3           # line weight of the cap's front edge, world units
+HANG_EDGE_BULGE = 0.6     # the cap's front edge is an arc; it is this far ahead in the middle of the sleeve
+HANG_EDGE_ROUND = 0.8     # ... and its outer corner is rounded off with this radius
+HANG_INSET = 0.3          # sleeve and hand sit this far in from the cap's outer outline, so they never show past it
+HANG_FEATHER = 0.5        # the hand fades in over the sleeve across twice this distance, world units
 
 
-def split_hang(arr, m, scale, origin, name):
-    """Cut a hanging arm into upper arm, forearm and hand (cuff + fist), so the rig can swing
-    the forearm and lift the hand (drawn bigger) independently. Each piece overlaps the next and
-    the piece drawn on top fades in over the overlap, so no seam shows when they move."""
+def premultiply(a: np.ndarray) -> np.ndarray:
+    p = a.astype(np.float32)
+    p[..., :3] *= p[..., 3:4] / 255.0
+    return p
+
+
+def unpremultiply(p: np.ndarray) -> np.ndarray:
+    al = p[..., 3:4]
+    rgb = np.where(al > 0, p[..., :3] * 255.0 / np.maximum(al, 1e-6), 0)
+    return np.concatenate([np.clip(rgb, 0, 255), np.clip(al, 0, 255)], -1).round().astype(np.uint8)
+
+
+def smooth(v: np.ndarray, k: float) -> np.ndarray:
+    k = max(3, int(k)) | 1
+    return np.convolve(np.pad(v, k // 2, mode="edge"), np.ones(k) / k, mode="valid")
+
+
+def reproportion(arr: np.ndarray, side: str, scale: float, hand_area: float, sleeve_w: float):
+    """Re-proportion a hanging arm (it runs along +x from the shoulder cap to the fist) and return it
+    drawn fully extended, as a new image, with the measurements needed to cut it up.
+    Every output pixel comes from the source at x = X^-1(x_out), y = (y_out - g(x)) / w(x), where the
+    length scale X', the width scale w and the offset g change smoothly along the arm:
+    - shoulder cap: width x ws (as wide as the grip arm's upper sleeve), length x HANG_CAP_LENGTH, about
+      the shoulder, so the cap keeps its shape and place;
+    - cuff and fist: the same scale wf both ways (the fist gets HANG_FIST_AREA of the grip hand's skin area);
+    - sleeve in between: the width scale rises so the sleeve is a tube as wide as the cuff from the cap on,
+      and the length scale makes it HANG_SLEEVE long.
+    The outer outline (the side away from the body) is the one continuous line of the drawing, so widths
+    are scaled away from it: it keeps its course, and along the sleeve it runs straight."""
+    m = mask_of(arr)
     ys, xs = np.nonzero(m)
-    x0, x1 = xs.min(), xs.max()
+    x0, x1 = int(xs.min()), int(xs.max())
     L = x1 - x0
-    axis_y = lambda x: float(np.nonzero(m[:, int(round(x))])[0].mean())
-    # shoulder: centre of the rounded back end (rearmost 22% along the facing axis)
-    back = xs < x0 + L * 0.22
-    shoulder = np.array([xs[back].mean() + L * 0.04, ys[back].mean()])
-    ex, wx = x0 + L * HANG_ELBOW, x0 + L * HANG_WRIST
-    elbow, wrist = np.array([ex, axis_y(ex)]), np.array([wx, axis_y(wx)])
-    f = L * HANG_FEATHER
-    col = np.arange(arr.shape[1])[None, :].repeat(arr.shape[0], 0)
+    cols = np.arange(x0, x1 + 1)
+    mm, rows = m[:, x0:x1 + 1], np.arange(arr.shape[0])[:, None]
+    h = mm.sum(0).astype(float)
+    top = np.where(mm, rows, arr.shape[0]).min(0).astype(float)
+    bot = np.where(mm, rows, -1).max(0).astype(float)
+    hs = smooth(h, L * 0.03)
+    u = (cols - x0) / L
+    f = fist(arr, side)
+    ik = int(round(HANG_WRIST * L))
+    # the cap ends at the first column after its widest one where the arm is down to the sleeve's width
+    ref = np.median(h[(u > HANG_WRIST - 0.10) & (u < HANG_WRIST - 0.03)])
+    iw = int(np.argmax(hs[:ik]))
+    ie = iw + int(np.argmax(hs[iw:ik] < ref * 1.12))
+    ib = max(0, ie - int(HANG_BLEND * L))
+    ws = sleeve_w / (np.percentile(h[: L // 2], 98) * scale)
+    wf = math.sqrt(HANG_FIST_AREA * hand_area / (f.sum() * scale * scale))
+    tube_w = hs[ik] * wf                                    # width of the sleeve, px
+    ease = np.linspace(0, 1, ie - ib + 1)
+    ease = ease * ease * (3 - 2 * ease)
+    w = np.full(len(cols), ws)
+    tube = np.clip(tube_w / hs, ws, wf)
+    w[ie:ik + 1] = tube[ie:ik + 1]
+    w[ib:ie + 1] = ws + (tube[ie] - ws) * ease
+    w[ik:] = wf
+    w = smooth(w, L * 0.02)
+    ln = np.full(len(cols), HANG_CAP_LENGTH)
+    ln[ie:ik] = HANG_SLEEVE / ((ik - ie) * scale)
+    ln[ik:] = wf
+    ln = smooth(ln, L * 0.03)
+    X = np.concatenate([[0.0], np.cumsum((ln[1:] + ln[:-1]) / 2)])   # output x of every source column
+    sx = xs[xs < x0 + L * 0.22].mean() + L * 0.04           # shoulder: centre of the rounded back end
+    sy = float(np.nonzero(m[:, int(round(sx))])[0].mean())
+    X += sx - np.interp(sx, cols, X)                        # the shoulder stays where it is
+    inward = 1.0 if side == "L" else -1.0                   # the L arm is drawn with its outer side up
+    o = smooth(top if side == "L" else bot, L * 0.03)       # outer outline
+    slant = float(np.clip((o[ik] - o[ie]) / (ik - ie) * inward, 0, HANG_SLANT)) * inward
+    g = sy * (1 - ws) + o * (ws - w)                        # cap: about the shoulder; its front: about the outer outline
+    edge_y = g[ie] + o[ie] * w[ie]                          # outer outline where the sleeve starts
+    g[ie:ik + 1] = (edge_y + slant * (X - X[ie]) - o * w)[ie:ik + 1]
+    g[ik:] = g[ik]
+    g = smooth(g, L * 0.02)
 
-    def piece(lo, hi, suffix, pivot):
-        a = arr.copy()
-        pm = m & (col >= (lo - f if lo is not None else -1)) & (col <= (hi + f if hi is not None else 1e9))
-        if lo is not None:   # fade in over the overlap with the piece behind it
-            ramp = np.clip((col - (lo - f)) / (2 * f), 0, 1)
-            a[..., 3] = (a[..., 3] * ramp).astype(np.uint8)
-        return crop_save(a, pm, pivot, scale, f"{name}_{suffix}")
-
-    loc = lambda p: [round(float((p[0] - origin[0]) * scale), 2), round(float((p[1] - origin[1]) * scale), 2)]
-    return {
-        "upper": piece(None, ex, "up", shoulder),
-        "lower": piece(ex, wx, "lo", elbow),
-        "hand": piece(wx, None, "hand", wrist),
-        "shoulder": loc(shoulder), "elbow": loc(elbow), "wrist": loc(wrist),
+    src = premultiply(arr)
+    xo = np.arange(int(np.floor(X[0])) - 2, int(np.ceil(X[-1])) + 3)
+    xi = np.interp(xo, X, np.arange(len(cols), dtype=float), left=-1, right=-1)
+    inside_x = xi >= 0
+    xi = np.clip(xi, 0, len(cols) - 1.001)
+    j0 = np.floor(xi).astype(int)
+    fx = xi - j0
+    wo, go = w[j0] * (1 - fx) + w[j0 + 1] * fx, g[j0] * (1 - fx) + g[j0 + 1] * fx
+    y_lo = int(np.floor((go + top.min() * wo).min())) - 2
+    yo = np.arange(y_lo, int(np.ceil((go + bot.max() * wo).max())) + 3)
+    yi = (yo[:, None] - go[None, :]) / wo[None, :]
+    inside = (yi >= 0) & (yi <= arr.shape[0] - 1.001) & inside_x[None, :]
+    yi = np.clip(yi, 0, arr.shape[0] - 1.001)
+    i0 = np.floor(yi).astype(int)
+    fy = (yi - i0)[..., None]
+    xa = np.broadcast_to((x0 + j0)[None, :], i0.shape)
+    fxx = fx[None, :, None]
+    res = ((src[i0, xa] * (1 - fy) + src[i0 + 1, xa] * fy) * (1 - fxx)
+           + (src[i0, xa + 1] * (1 - fy) + src[i0 + 1, xa + 1] * fy) * fxx) * inside[..., None]
+    at = lambda i: float(X[i] - xo[0])
+    centre = lambda i: float(edge_y + slant * (X[i] - X[ie]) + inward * tube_w / 2 - y_lo)   # middle of the sleeve
+    print(f"  {side}: cap x{ws:.2f} wide (ends at {ie / L:.2f} of the drawn arm), fist x{wf:.2f}, sleeve {tube_w * scale:.1f} units wide, "
+          f"arm {L * scale:.1f} -> {(X[-1] - X[0]) * scale:.1f} units fully out")
+    return unpremultiply(res), {
+        "offset": np.array([xo[0], y_lo], dtype=float),     # canvas position of the image's top left corner
+        "shoulder": np.array([sx - xo[0], sy - y_lo]),
+        "edge": np.array([at(ie), centre(ie)]),              # middle of the sleeve where it leaves the cap
+        "wrist": np.array([at(ik), centre(ik)]),             # ... and where the cuff starts
+        "fist_x": float(np.interp(np.nonzero(f)[1].min(), cols, X) - xo[0]),
+        "tube": float(tube_w), "slant": slant, "inward": inward,
     }
 
 
-def build_hang(c, size, masks, scale, origin):
+def outline_colour(img: np.ndarray) -> np.ndarray:
+    """Colour of the line art: median of the darkest opaque pixels."""
+    opaque = img[..., 3] > 200
+    lum = img[..., :3].astype(float) @ np.array([0.299, 0.587, 0.114])
+    return np.median(img[opaque & (lum <= np.percentile(lum[opaque], 5))][:, :3], axis=0)
+
+
+def split_hang(img: np.ndarray, info: dict, scale: float, origin, name: str):
+    """Cut a re-proportioned hanging arm into shoulder cap, sleeve and hand (cuff + fist).
+    The cap is drawn on top and ends in a drawn front edge (an arc, in the colour and weight of the line
+    art), so the sleeve and hand can slide out from under it. The hand fades in over the end of the sleeve."""
+    col = np.arange(img.shape[1])[None, :].astype(float)
+    row = np.arange(img.shape[0])[:, None].astype(float)
+    ex, ey = info["edge"]
+    wx = info["wrist"][0]
+    # cap: front edge = arc that is furthest forward in the middle of the sleeve and meets the sleeve's sides
+    # at ex, with the corner on the outer side rounded off
+    half = info["tube"] / 2
+    v = (row - ey) / half
+    r = HANG_EDGE_ROUND / scale
+    d = np.clip((np.clip(-v * info["inward"], 0, 1) - 1) * half + r, 0, r)    # distance into the corner, 0..r
+    front = ex + HANG_EDGE_BULGE / scale * np.clip(1 - v * v, -1, 1) - (r - np.sqrt(r * r - d * d))
+    cap = img.astype(np.float32)
+    line = np.clip((col - (front - HANG_EDGE / scale)) / 2 + 0.5, 0, 1)[..., None]
+    cap[..., :3] = cap[..., :3] * (1 - line) + outline_colour(img) * line
+    cap[..., 3] *= np.clip(front - col + 0.5, 0, 1)
+    f = HANG_FEATHER / scale
+    sleeve = img.astype(np.float32)
+    across = np.abs(row - (ey + info["slant"] * (col - ex)))            # distance from the middle of the sleeve
+    sleeve[..., 3] *= (col >= ex - 1.5 * r) & (col <= wx + f) & (across <= half + f)
+    hand = img.astype(np.float32)
+    hand[..., 3] *= np.clip((col - (wx - f)) / (2 * f), 0, 1)
+
+    def piece(a, suffix, pivot):
+        a = a.round().astype(np.uint8)
+        return crop_save(a, mask_of(a), pivot, scale, f"{name}_{suffix}")
+
+    loc = lambda p: [round(float((p[0] + info["offset"][0] - origin[0]) * scale), 2), round(float((p[1] + info["offset"][1] - origin[1]) * scale), 2)]
+    return {
+        "upper": piece(cap, "up", info["shoulder"]),
+        "lower": piece(sleeve, "lo", info["wrist"]),
+        "hand": piece(hand, "hand", info["wrist"]),
+        # shoulder: pivot of the cap. edge: middle of the sleeve at the cap's front edge. With the arm fully
+        # out the wrist (pivot of sleeve and hand) is `reach` ahead of the edge; it moves `slant` sideways
+        # per unit forward. cuff: distance from the wrist to where the skin starts.
+        "shoulder": loc(info["shoulder"]), "edge": loc(info["edge"] + np.array([0, info["inward"] * HANG_INSET / scale])),
+        "slant": round(info["slant"], 3),
+        "reach": round(float((wx - ex) * scale), 2),
+        "cuff": round(float((info["fist_x"] - wx) * scale), 2),
+    }
+
+
+def build_hang(c, size, masks, scale, origin, grip):
     """Hanging-arm sprites. The hang images are drawn at their own scale and position, so each is
     matched to the relaxed pose by its fist (size and centre), and the relaxed pose is matched
-    to the neutral torso + head. At rest the fist then sits exactly where it is in the relaxed pose."""
+    to the neutral torso + head, which puts the shoulder where it is in the relaxed pose. The arm is then
+    re-proportioned against the grip arm (see reproportion). `grip[side]` = (hand skin area, upper sleeve width)."""
     relaxed = load_on_canvas(RAW / f"{c}_relaxed.png", size)
     rs, rt, iou = register(mask_of(relaxed), masks["torso"] | masks["head"])
     print(f"{c}: relaxed -> neutral scale {rs:.2f}, offset {rt.round(1)}, IoU {iou:.2f}")
@@ -183,11 +325,10 @@ def build_hang(c, size, masks, scale, origin):
         # hang -> relaxed: x' = k*x + (cr - k*ch); relaxed -> neutral: x'' = rs*x' + rt
         s = k * rs
         t = rs * (cr - k * ch) + rt
-        print(f"  {side}: hang scale {k:.2f} (fist {fh.sum()} -> {fr.sum()} px)")
         im = Image.fromarray(hang)
         im = im.transform(size, Image.AFFINE, (1 / s, 0, -t[0] / s, 0, 1 / s, -t[1] / s), Image.BICUBIC)
-        arr = np.array(im); m = mask_of(arr)
-        out[side] = split_hang(arr, m, scale, origin, f"{c}_arm_hang_{side}")
+        img, info = reproportion(np.array(im), side, scale, *grip[side])
+        out[side] = split_hang(img, info, scale, origin, f"{c}_arm_hang_{side}")
     return out
 
 
@@ -202,9 +343,12 @@ def build_character(c: str, debug: ImageDraw.ImageDraw, dx: int):
     scale = TORSO_WIDTH / torso_w_px                       # world units per canvas px
     torso_c = np.array([np.median(tx), (ty.min() + ty.max()) / 2])
 
-    joints = {}
+    joints, grip = {}, {}
     for s in "LR":
         sh, el, w_up = bone(masks[f"arm_upper_{s}"], torso_c)
+        # grip arm measurements the hanging arm is matched to: hand skin area (units^2) and sleeve width
+        # (bone() measures the middle 90% of the width, which leaves out the flared shoulder end)
+        grip[s] = (float((skin_mask(layers[f"arm_lower_{s}"]) & masks[f"arm_lower_{s}"]).sum() * scale * scale), float(w_up * scale))
         el2, hand_end, w_lo = bone(masks[f"arm_lower_{s}"], el)
         d_up = (el - sh) / np.linalg.norm(el - sh)
         # the visible upper arm starts at the edge of the torso; the real joint sits inside it
@@ -246,7 +390,8 @@ def build_character(c: str, debug: ImageDraw.ImageDraw, dx: int):
     # hanging arms (empty hands): drawn on the relaxed-pose canvas, which is placed differently,
     # so register the relaxed body onto the neutral torso + head first
     if (RAW / f"{c}_relaxed.png").exists():
-        rig["hang"] = build_hang(c, size, masks, scale, origin)
+        print(f"{c}: grip arm L/R hand area {grip['L'][0]:.1f}/{grip['R'][0]:.1f} u2, upper sleeve width {grip['L'][1]:.1f}/{grip['R'][1]:.1f}")
+        rig["hang"] = build_hang(c, size, masks, scale, origin, grip)
 
     # legs: hip end on the left, toe on the right. Split into boot (never stretched, pivot at the heel)
     # and trousers (stretched between hip and heel, pivot at the hip end).
