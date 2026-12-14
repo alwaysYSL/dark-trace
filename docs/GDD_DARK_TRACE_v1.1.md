@@ -742,7 +742,7 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
     - Joystick: zona mati 12%, ring pindah ke bawah jari kalau sentuhan dimulai di luar ring, sprint dari 1,45× ring (bertahan sampai 1,25×), lingkaran kecil di dalam ring menandai zona senyap (< 30% kecepatan jalan). Keyboard: tahan Z untuk jalan pelan.
     - Stealth: senter pemain yang menyinari penjaga disadari dari arah mana pun, tepi sorotan penjaga mengisi meter lebih lambat, suara langkah jalan mengikuti akar kecepatan.
     - Setelah playtest berikutnya: siluet penjaga tampil di seluruh garis pandang (bukan hanya 4 C), bayangan posisi terakhir, pose lari.
-    - Jangkauan kaki mengikuti panjang langkah (4.1b). Uji otomatis jadi 32 pemeriksaan dan memakai waktu game, bukan waktu nyata.
+    - Jangkauan kaki mengikuti panjang langkah (4.1b). Uji otomatis jadi 33 pemeriksaan dan memakai waktu game, bukan waktu nyata.
 - **2C: Sembunyi, pengalihan, tujuan**
   - Lemari (5.4) dan botol (6.1).
   - **Objektif minimal (dimajukan dari MVP):** kunci di 1 dari 3 titik acak (gudang NW, laundry, gudang SE), lalu keluar lewat pintu utama di ujung utara koridor. Mengambil kunci membuat checkpoint baru.
