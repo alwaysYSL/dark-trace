@@ -64,6 +64,11 @@ const GRIP_L = { x: 24, y: -2.5 };
 const ARM_EXTEND = 1.2;              // the upper arm may draw up to this much longer to reach the grip
 const HELD_FWD = 2.5;                // the held item sits this far ahead of the hand so it is not covered
 const RAISE_TIME = 0.18;             // time to raise/lower the flashlight
+// The torso layer comes from the arms-out pose, so its shoulder caps are wider than the arms drawn
+// for the other poses. The arms are moved out until their outer edge lines up with the shoulder tip,
+// so the outline runs from the shoulder into the arm without a bump.
+const HANG_FLUSH = 0.9;              // hanging arm: its outer edge covers the shoulder tip by this much
+const GRIP_FLUSH = -1.2;             // grip arm (drawn under the torso): its outer edge stops this far inside the tip
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp = Phaser.Math.Clamp;
@@ -102,10 +107,28 @@ export class CharacterRig {
   private turnPhase = 0;
   private turnAmp = 0;
   private raise = 1;                 // 0 = empty hands at the sides, 1 = flashlight grip
+  /** how far each arm is moved out from its measured joint so it lines up with the shoulder tip (signed, local y) */
+  private hangOut: Record<'L' | 'R', number>;
+  private armOut: Record<'L' | 'R', number>;
 
   constructor(scene: Phaser.Scene, id: CharacterId, depth: number, opts: { item?: string; radio?: boolean } = {}) {
     this.d = data.characters[id];
     this.seed = id === 'G' ? 1.7 : 0;   // so two characters do not breathe in step
+    const torso = this.d.parts.torso;
+    const out = (side: 'L' | 'R', hang: boolean) => {
+      const sgn = side === 'L' ? -1 : 1;
+      const tip = torso.size[1] * (side === 'L' ? torso.origin[1] : 1 - torso.origin[1]);   // shoulder tip, distance from the centre line
+      if (hang) {
+        const u = this.d.hang[side].upper;
+        const edge = Math.abs(this.d.hang[side].shoulder[1]) + u.size[1] * (side === 'L' ? u.origin[1] : 1 - u.origin[1]);
+        return sgn * Math.max(0, tip + HANG_FLUSH - edge);
+      }
+      // grip arm: it points forward and in, so its outer edge at the shoulder is ~0.93 of its half width out
+      const a = this.d.arms[side];
+      return sgn * Math.max(0, tip + GRIP_FLUSH - (Math.abs(a.shoulder[1]) + a.upper.size[0] * 0.5 * 0.93));
+    };
+    this.hangOut = { L: out('L', true), R: out('R', true) };
+    this.armOut = { L: out('L', false), R: out('R', false) };
     const img = (p: PartImg, z: number) => {
       const im = scene.add.image(0, 0, p.key).setOrigin(p.origin[0], p.origin[1]).setDisplaySize(p.size[0], p.size[1]).setDepth(depth + z * 0.01);
       this.images.push(im);
@@ -230,7 +253,7 @@ export class CharacterRig {
       const bob = GRIP_BOB * ph2 * amp + 0.3 * Math.sin(t * 1.1) * idle;
       const target = (side: 'L' | 'R', grip: Vec) => {
         const h = this.d.hang[side], gp = toBody({ x: grip.x + bob, y: grip.y });
-        const rx = h.wrist[0] - HANG_REST_BACK, ry = h.wrist[1];
+        const rx = h.wrist[0] - HANG_REST_BACK, ry = h.wrist[1] + this.hangOut[side];
         return { x: rx + (gp.x - rx) * e, y: ry + (gp.y - ry) * e };
       };
       this.solveArm('L', target('L', pose.leftHand ?? GRIP_L), placeBody);
@@ -264,7 +287,7 @@ export class CharacterRig {
   private hangArm(side: 'L' | 'R', sw: number, out: number, place: Place) {
     const h = this.d.hang[side], im = this.hang[side];
     const f = Math.max(sw, 0), b = Math.max(-sw, 0);
-    const inward = -Math.sign(h.wrist[1]), oy = -inward * out;
+    const inward = -Math.sign(h.wrist[1]), oy = -inward * out + this.hangOut[side];
     const dx = f * HANG_FWD - b * HANG_BACK, dy = inward * f * HANG_IN;
     const S = { x: h.shoulder[0], y: h.shoulder[1] + oy };
     const E0 = { x: h.elbow[0], y: h.elbow[1] + oy }, W0 = { x: h.wrist[0], y: h.wrist[1] + oy };
@@ -295,7 +318,7 @@ export class CharacterRig {
    */
   private solveArm(side: 'L' | 'R', target: Vec, place: Place): Vec {
     const a = this.arm[side], d = a.d;
-    const S = { x: d.shoulder[0], y: d.shoulder[1] };
+    const S = { x: d.shoulder[0], y: d.shoulder[1] + this.armOut[side] };
     let tx = target.x - S.x, ty = target.y - S.y;
     let dist = Math.hypot(tx, ty);
     const la = d.lowerLen;
