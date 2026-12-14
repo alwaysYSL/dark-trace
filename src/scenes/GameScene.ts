@@ -1,17 +1,19 @@
 import * as Phaser from 'phaser';
 import { assetUrls } from '../assets';
 import { controls } from '../controls';
-import { advanceGait, footPosition, newGait } from '../gait';
+import { advanceGait, newGait } from '../gait';
+import { Guard, GUARD, type Senses } from '../guard';
+import { NavGrid, type Vec } from '../nav';
 import { CharacterRig } from '../rig';
-import { bounds, floorTile, patrol, playerStart, props, rooms, walls, type Rect } from '../level';
+import { bounds, floorTile, playerStart, props, rooms, walls, type Rect } from '../level';
 import {
-  angleDiff, circlePolygon, conePolygon, hasLineOfSight, pointInPolygon, segmentsFromRects, type Seg,
+  angleDiff, circlePolygon, conePolygon, pointInPolygon, segmentsFromRects, type Seg,
 } from '../visibility';
 
 // ---- tuning (GDD 3.1 / 3.2 / 4.2; C = character width = 64 units) ----
 const VIEW_AREA = 731 * 411;          // world area visible on screen (mockup v3, 16:9)
 const PLAYER_RADIUS = 20;
-const GUARD_RADIUS = 22;
+const GUARD_RADIUS = GUARD.radius;
 const WALK_SPEED = 200;               // units/s (~3.1 C/s)
 const TURN_SPEED = 12;                // rad/s
 const ACCEL_TAU = 0.05;               // s: start/stop take ~0.15 s instead of being instant
@@ -20,28 +22,34 @@ const LIGHT_NEAR = 55;
 const NEAR_BRIGHTNESS = 0.72;         // near radius is dimmer than the flashlight beam
 const CONE_HALF = 0.26;
 const CONE_RANGE = 380;
-const GUARD_SPEED = 120;
-const GUARD_VIEW_HALF = 0.5;
-const GUARD_VIEW_RANGE = 200;
-const GUARD_VIEW_RANGE_LIT = 240;     // player is easier to see with the flashlight on
+// caught (GDD 5.3)
+const CATCH_DAMAGE = 35;
+const IMMUNE_TIME = 1.5;
+const KNOCKBACK = 60;                 // distance the player is pushed away when caught
+const KNOCK_TAU = 0.1;
+// the guard's beam seen through the fog (GDD 5.5)
+const SIGHT_RANGE = 1100;
+const GUARD_BEAM_ALPHA = 0.3;
+const BEAM_SCALE = 0.25;
 const HEARING_RANGE = 384;            // 6 C: footprints of unseen guards
 const FOOTPRINT_LIFE = 3.2;
 const FOG_SCALE = 0.5;
 const EXPLORED_REVEAL = 0.5;          // how much an explored area is uncovered (0..1)
 
-const D = { floor: 0, prop: 10, guardCone: 18, guard: 20, warm: 25, fog: 30, trace: 35, wall: 40, player: 45, marker: 50 };
+const D = { floor: 0, prop: 10, guard: 20, warm: 25, fog: 30, guardBeam: 31, trace: 35, wall: 40, player: 45, marker: 50 };
 
 type Footprint = { x: number; y: number; dir: number; age: number };
 
 export class GameScene extends Phaser.Scene {
   private segs: Seg[] = [];
   private blockers: Rect[] = [];
-  private player = { ...playerStart, vx: 0, vy: 0, moveDir: playerStart.face, gait: newGait() };
+  private player = { ...playerStart, vx: 0, vy: 0, kx: 0, ky: 0, moveDir: playerStart.face, gait: newGait(), immune: 0 };
   private playerRig!: CharacterRig;
   private guardRig!: CharacterRig;
-  private guard = { x: patrol[0].x, y: patrol[0].y, face: 0, target: 1, wait: 0, waitFace: 0, speed: 0, gait: newGait(), alpha: 0 };
-  private guardCone!: Phaser.GameObjects.Graphics;
-  private marker!: Phaser.GameObjects.Text;
+  private nav!: NavGrid;
+  private guard!: Guard;
+  private icon!: Phaser.GameObjects.Graphics;
+  private iconText!: Phaser.GameObjects.Text;
   private alertArrow!: Phaser.GameObjects.Graphics;
   private nearG!: Phaser.GameObjects.Graphics;
   private coneG!: Phaser.GameObjects.Graphics;
@@ -54,6 +62,11 @@ export class GameScene extends Phaser.Scene {
   private footprints: Footprint[] = [];
   private nearPoly: number[] = [];
   private conePoly: number[] = [];
+  private lightSamples: Vec[] = [];
+  private sightG!: Phaser.GameObjects.Graphics;
+  private outside!: Phaser.GameObjects.RenderTexture;    // everything the player can't see (walls in the way)
+  private guardBeamG!: Phaser.GameObjects.Graphics;
+  private guardBeam!: Phaser.GameObjects.RenderTexture;
   private lastLight = { x: NaN, y: NaN, face: NaN, on: true };
   private peek = { x: 0, y: 0 };
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
@@ -90,12 +103,16 @@ export class GameScene extends Phaser.Scene {
       }
     }
 
+    // guard AI on a navigation grid (walls + furniture grown by the guard's radius)
+    this.nav = new NavGrid(bounds, this.blockers, GUARD_RADIUS + 2);
+    this.guard = new Guard(this.nav, this.segs);
+
     // characters: 2D rigs (src/rig.ts)
     this.playerRig = new CharacterRig(this, 'P', D.player, { item: 'I1_flashlight' });
     this.guardRig = new CharacterRig(this, 'G', D.guard, { item: 'I1_flashlight', radio: true });
-    this.guardCone = this.add.graphics().setDepth(D.guardCone);
-    this.marker = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: 'bold', fontSize: '26px', color: '#c9a14a' })
-      .setOrigin(0.5).setDepth(D.marker).setVisible(false);
+    this.icon = this.add.graphics().setDepth(D.marker);
+    this.iconText = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: '800', fontSize: '22px', color: '#c9a14a' })
+      .setOrigin(0.5).setDepth(D.marker + 0.1).setVisible(false).setResolution(2);
     this.alertArrow = this.add.graphics().setDepth(D.marker);
 
     // walls
@@ -108,9 +125,9 @@ export class GameScene extends Phaser.Scene {
     this.coneG = this.make.graphics({}, false);
     this.warm = this.add.graphics().setDepth(D.warm).setBlendMode(Phaser.BlendModes.ADD);
     const fw = Math.ceil(bounds.w * FOG_SCALE), fh = Math.ceil(bounds.h * FOG_SCALE);
-    const setupRT = (rt: Phaser.GameObjects.RenderTexture) => {
-      rt.setOrigin(0).setPosition(bounds.x, bounds.y).setScale(1 / FOG_SCALE);
-      rt.camera.setZoom(FOG_SCALE).centerOn(bounds.x + bounds.w / 2, bounds.y + bounds.h / 2);
+    const setupRT = (rt: Phaser.GameObjects.RenderTexture, scale = FOG_SCALE) => {
+      rt.setOrigin(0).setPosition(bounds.x, bounds.y).setScale(1 / scale);
+      rt.camera.setZoom(scale).centerOn(bounds.x + bounds.w / 2, bounds.y + bounds.h / 2);
       return rt;
     };
     this.explored = setupRT(this.make.renderTexture({ width: fw, height: fh }, false)).setAlpha(EXPLORED_REVEAL);
@@ -121,6 +138,18 @@ export class GameScene extends Phaser.Scene {
       this.fog.filters!.internal.addBlur(0, 2, 2, 1);
     }
     this.beamFade = this.make.image({ key: this.makeBeamFadeTexture(), add: false });
+    // the guard's beam, drawn above the fog where the player has a line of sight to the lit floor
+    this.sightG = this.make.graphics({}, false);
+    // (quarter resolution: it is soft anyway, and it is redrawn every frame)
+    const bw = Math.ceil(bounds.w * BEAM_SCALE), bh = Math.ceil(bounds.h * BEAM_SCALE);
+    this.outside = setupRT(this.make.renderTexture({ width: bw, height: bh }, false), BEAM_SCALE);
+    this.guardBeamG = this.make.graphics({}, false);
+    this.guardBeam = setupRT(this.add.renderTexture(0, 0, bw, bh), BEAM_SCALE).setDepth(D.guardBeam)
+      .setBlendMode(Phaser.BlendModes.ADD).setAlpha(GUARD_BEAM_ALPHA);
+    if (this.renderer.type === Phaser.WEBGL) {
+      this.guardBeam.enableFilters();
+      this.guardBeam.filters!.internal.addBlur(0, 1, 1, 1);
+    }
     this.traceG = this.add.graphics().setDepth(D.trace);
 
     // camera
@@ -163,10 +192,12 @@ export class GameScene extends Phaser.Scene {
   update(_t: number, deltaMs: number) {
     const dt = Math.min(deltaMs / 1000, 0.05);
     this.clock += dt;
+    controls.clock = this.clock;
     this.updatePlayer(dt);
     this.updateGuard(dt);
     this.separatePlayerFromGuard();
     this.updateLightAndFog();
+    this.updateGuardBeam();
     this.updateDetection();
     this.updateCharacters(dt);
     this.updateTrace(dt);
@@ -186,13 +217,18 @@ export class GameScene extends Phaser.Scene {
     p.vy += (my * WALK_SPEED - p.vy) * ease;
     if (Math.hypot(p.vx, p.vy) < 2 && mag < 0.05) { p.vx = 0; p.vy = 0; }
     const x0 = p.x, y0 = p.y;
-    if (p.vx || p.vy) {
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+    // knockback after being caught: decays quickly, adds to the walking velocity
+    const kd = Math.exp(-dt / KNOCK_TAU);
+    if (Math.abs(p.kx) + Math.abs(p.ky) < 2) { p.kx = 0; p.ky = 0; }
+    if (p.vx || p.vy || p.kx || p.ky) {
+      p.x += (p.vx + p.kx) * dt;
+      p.y += (p.vy + p.ky) * dt;
+      p.kx *= kd; p.ky *= kd;
       for (let i = 0; i < 2; i++) this.resolveCollisions(p, PLAYER_RADIUS);
     }
+    p.immune = Math.max(0, p.immune - dt);
     const moved = Math.hypot(p.x - x0, p.y - y0);
-    advanceGait(p.gait, moved, dt, moved / dt / WALK_SPEED);
+    advanceGait(p.gait, moved, dt, Math.min(1, Math.hypot(p.vx, p.vy) / WALK_SPEED));
     // direction of travel for the legs: it differs from the facing while the look drag is held
     if (moved / dt > 10) p.moveDir = Math.atan2(p.y - y0, p.x - x0);
 
@@ -240,33 +276,42 @@ export class GameScene extends Phaser.Scene {
   }
 
   private updateGuard(dt: number) {
-    const g = this.guard;
-    if (g.wait > 0) {
-      g.wait -= dt;
-      advanceGait(g.gait, 0, dt, 0);
-      g.face = g.waitFace + Math.sin((1.6 - g.wait) * 2.2) * 0.8;   // look around
-      return;
-    }
-    const wp = patrol[g.target];
-    const dx = wp.x - g.x, dy = wp.y - g.y, dist = Math.hypot(dx, dy);
-    // ease in after a stop, and slow down before a waypoint where the guard will wait
-    const want = wp.wait ? GUARD_SPEED * Phaser.Math.Clamp(dist / 40, 0.25, 1) : GUARD_SPEED;
-    g.speed += (want - g.speed) * (1 - Math.exp(-dt / 0.12));
-    const step = g.speed * dt;
-    if (dist <= step) {
-      g.x = wp.x; g.y = wp.y;
-      g.target = (g.target + 1) % patrol.length;
-      if (wp.wait) { g.wait = wp.wait; g.waitFace = g.face; g.speed = 0; }
-      return;
-    }
-    g.x += (dx / dist) * step; g.y += (dy / dist) * step;
-    g.face += Phaser.Math.Clamp(angleDiff(Math.atan2(dy, dx), g.face), -6 * dt, 6 * dt);
-    const planted = advanceGait(g.gait, step, dt, g.speed / GUARD_SPEED);
-    if (planted) {
-      const f = footPosition(g.gait, g.x, g.y, g.face, planted);
-      this.footprints.push({ x: f.x, y: f.y, dir: g.face, age: 0 });
-    }
+    const p = this.player, g = this.guard;
+    const senses: Senses = {
+      player: { x: p.x, y: p.y }, playerRadius: PLAYER_RADIUS,
+      flashlight: controls.flashlight, crouch: false,
+      lightSamples: this.lightSamples, immune: p.immune > 0,
+    };
+    const ev = g.update(dt, senses);
+    if (ev.planted) this.footprints.push({ ...ev.planted, age: 0 });
+    if (ev.caught) this.onCaught();
   }
+
+  /** GDD 5.3: lose health, get pushed away and a short time to escape. Health 0: back to the checkpoint. */
+  private onCaught() {
+    const p = this.player, g = this.guard;
+    controls.health = Math.max(0, controls.health - CATCH_DAMAGE);
+    controls.caughtAt = this.clock;
+    if (controls.health <= 0) { this.toCheckpoint(); return; }
+    const a = Math.atan2(p.y - g.y, p.x - g.x);
+    p.kx = Math.cos(a) * (KNOCKBACK / KNOCK_TAU); p.ky = Math.sin(a) * (KNOCKBACK / KNOCK_TAU);
+    p.immune = IMMUNE_TIME;
+    this.say(`TERTANGKAP!  −${CATCH_DAMAGE}`);
+  }
+
+  /** Phase 2A: the only checkpoint is the start of the level (GDD 16). */
+  private toCheckpoint() {
+    const p = this.player;
+    Object.assign(p, { ...playerStart, vx: 0, vy: 0, kx: 0, ky: 0, moveDir: playerStart.face, immune: IMMUNE_TIME });
+    p.gait = newGait();
+    this.guard.reset();
+    this.footprints = [];
+    controls.health = 100;
+    this.cameras.main.centerOn(p.x, p.y);
+    this.say('Health habis. Kembali ke checkpoint.');
+  }
+
+  private say(text: string) { controls.message = text; controls.messageAt = this.clock; }
 
   private fillPoly(g: Phaser.GameObjects.Graphics, pts: number[], color: number, alpha: number) {
     if (pts.length < 6) return;
@@ -283,6 +328,10 @@ export class GameScene extends Phaser.Scene {
 
     this.nearPoly = circlePolygon(this.segs, p.x, p.y, LIGHT_NEAR, 96);
     this.conePoly = on ? conePolygon(this.segs, p.x, p.y, p.face, CONE_HALF, CONE_RANGE, 80) : [];
+    this.lightSamples = this.sampleBeam(this.conePoly);
+    // what the player could see if it were lit: for the guard's beam through the fog
+    this.sightG.clear(); this.fillPoly(this.sightG, circlePolygon(this.segs, p.x, p.y, SIGHT_RANGE, 240), 0xffffff, 1);
+    this.outside.clear().fill(0xffffff, 1).erase(this.sightG).render();
     this.nearG.clear(); this.fillPoly(this.nearG, this.nearPoly, 0xffffff, 1);
     this.coneG.clear(); this.fillPoly(this.coneG, this.conePoly, 0xffffff, 1);
 
@@ -303,6 +352,33 @@ export class GameScene extends Phaser.Scene {
     this.fog.clear().fill(0x05080c, 1).erase(this.explored).erase(this.light).render();
   }
 
+  /**
+   * Points lit by the player's flashlight that a guard could notice (GDD 5.1 A): along 9 rays of
+   * the beam, on the floor halfway and at the far end, pulled 4 units off the wall they hit.
+   */
+  private sampleBeam(cone: number[]): Vec[] {
+    if (cone.length < 6) return [];
+    const ox = cone[0], oy = cone[1], n = (cone.length - 2) / 2, out: Vec[] = [];
+    for (let k = 0; k < 9; k++) {
+      const i = Math.round((k / 8) * (n - 1));
+      const hx = cone[2 + i * 2], hy = cone[3 + i * 2], d = Math.hypot(hx - ox, hy - oy);
+      if (d < 30) continue;
+      const end = (d - 4) / d;
+      out.push({ x: ox + (hx - ox) * end, y: oy + (hy - oy) * end }, { x: ox + (hx - ox) * 0.55, y: oy + (hy - oy) * 0.55 });
+    }
+    return out;
+  }
+
+  /** The guard's flashlight, visible through the fog wherever the player has a line of sight (GDD 5.5). */
+  private updateGuardBeam() {
+    const g = this.guard;
+    const beam = conePolygon(this.segs, g.x, g.y, g.face, GUARD.beamHalf, GUARD.beamRange, 48);
+    const warm = g.state === 'pursuit' ? 0xffb490 : 0xffd9a0;
+    this.guardBeamG.clear(); this.fillPoly(this.guardBeamG, beam, warm, 1);
+    this.beamFade.setPosition(g.x, g.y).setScale((1 / FOG_SCALE) * (GUARD.beamRange / CONE_RANGE));
+    this.guardBeam.clear().draw(this.guardBeamG).erase(this.outside).erase(this.beamFade).erase(this.beamFade).render();
+  }
+
   private inLight(x: number, y: number) {
     return pointInPolygon(this.nearPoly, x, y) || (this.conePoly.length > 0 && pointInPolygon(this.conePoly, x, y));
   }
@@ -310,22 +386,8 @@ export class GameScene extends Phaser.Scene {
   private updateDetection() {
     const p = this.player, g = this.guard;
     g.alpha = Phaser.Math.Linear(g.alpha, this.inLight(g.x, g.y) ? 1 : 0, 0.25);
-
-    // Phase 1: indicator only, the guard does not react yet
-    const range = controls.flashlight ? GUARD_VIEW_RANGE_LIT : GUARD_VIEW_RANGE;
-    const dist = Math.hypot(p.x - g.x, p.y - g.y);
-    controls.seen = dist < range + PLAYER_RADIUS
-      && Math.abs(angleDiff(Math.atan2(p.y - g.y, p.x - g.x), g.face)) < GUARD_VIEW_HALF
-      && hasLineOfSight(this.segs, g.x, g.y, p.x, p.y);
-
-    this.guardCone.clear();
-    if (g.alpha > 0.02) {
-      const cone = conePolygon(this.segs, g.x, g.y, g.face, GUARD_VIEW_HALF, GUARD_VIEW_RANGE);
-      const col = controls.seen ? 0xd04a3f : 0xb5473f;
-      this.guardCone.lineStyle(1.5, col, 0.5 * g.alpha);
-      this.fillPoly(this.guardCone, cone, col, (controls.seen ? 0.3 : 0.18) * g.alpha);
-      this.guardCone.strokePath();
-    }
+    controls.seen = g.perception.sees;
+    controls.pursuit = g.state === 'pursuit';
 
     // direction indicator: a red chevron next to the player, pointing at the guard that sees them
     const ar = this.alertArrow.clear();
@@ -343,11 +405,34 @@ export class GameScene extends Phaser.Scene {
   private updateCharacters(dt = 0) {
     const p = this.player, g = this.guard;
     this.playerRig.update(p.x, p.y, p.face, { gait: p.gait, flashlightUp: controls.flashlight, moveDir: p.moveDir, dt });
+    // blink while the player can't be caught again
+    this.playerRig.setAlpha(p.immune > 0 && Math.sin(this.clock * 30) > 0 ? 0.55 : 1);
     this.guardRig.update(g.x, g.y, g.face, { gait: g.gait, flashlightUp: true, dt });
     this.guardRig.setAlpha(g.alpha);
-    const showMarker = g.alpha > 0.3 && (controls.seen || g.wait > 0);
-    this.marker.setVisible(showMarker).setPosition(g.x, g.y - 40)
-      .setText(controls.seen ? '!' : '?').setColor(controls.seen ? '#d04a3f' : '#c9a14a').setAlpha(g.alpha);
+    this.drawGuardIcon();
+  }
+
+  /**
+   * Icon above the guard, also shown in the fog (GDD 5.5): yellow "?" filling with the detection
+   * meter, red "!" in pursuit, grey "?" while searching / alert.
+   */
+  private drawGuardIcon() {
+    const g = this.guard, ic = g.icon(), gr = this.icon.clear();
+    controls.guardIcon = ic ? { ...ic, x: g.x, y: g.y - 44 } : null;
+    this.iconText.setVisible(!!ic);
+    if (!ic) return;
+    const x = g.x, y = g.y - 44;
+    const col = ic.kind === '!' ? 0xb5473f : ic.kind === 'search' ? 0x9a978f : 0xc9a14a;
+    gr.fillStyle(0x080808, 0.72).fillCircle(x, y, 14);
+    gr.lineStyle(2, col, 1).strokeCircle(x, y, 14);
+    if (ic.kind === '?') {
+      gr.lineStyle(3.5, col, 1).beginPath();
+      gr.arc(x, y, 18, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, ic.fill));
+      gr.strokePath();
+    }
+    this.iconText.setPosition(x, y + 1).setText(ic.kind === '!' ? '!' : '?')
+      .setColor(ic.kind === '!' ? '#d04a3f' : ic.kind === 'search' ? '#9a978f' : '#c9a14a')
+      .setAlpha(ic.kind === '?' ? 0.45 + 0.55 * ic.fill : 1);
   }
 
   private updateTrace(dt: number) {

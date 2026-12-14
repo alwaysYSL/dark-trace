@@ -1,0 +1,118 @@
+// Headless checks for the Phase 2A guard AI (GDD 5.1 A, 5.2, 5.3). Runs the real build (dist/).
+// Each scenario places the player and the guard, lets the game run, and checks the guard's state.
+// Usage: npm run build && node tools/ai_test.cjs   (requires playwright). Exit code 1 if a check fails.
+const path = require('path');
+const { chromium } = require('playwright');
+const http = require('http'), fs = require('fs');
+
+const root = path.resolve(__dirname, '../dist');
+const outDir = path.resolve(__dirname, '../docs/playtest');
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png', '.jpg': 'image/jpeg' };
+const server = http.createServer((req, res) => {
+  const file = path.join(root, decodeURIComponent(req.url.split('?')[0]).replace(/\/$/, '/index.html'));
+  if (!file.startsWith(root) || !fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+  res.writeHead(200, { 'content-type': types[path.extname(file)] || 'application/octet-stream' });
+  fs.createReadStream(file).pipe(res);
+});
+
+(async () => {
+  await new Promise((ok) => server.listen(0, ok));
+  const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(`http://localhost:${server.address().port}/`);
+  await page.waitForFunction(() => window.game && window.game.scene.isActive('UI'), null, { timeout: 30000 });
+  await page.waitForTimeout(800);
+
+  let failed = 0;
+  const check = (name, ok, info) => { console.log(`${ok ? 'OK  ' : 'FAIL'} ${name}${info ? '  ' + JSON.stringify(info) : ''}`); if (!ok) failed++; };
+  const setup = (o) => page.evaluate((o) => {
+    const s = window.game.scene.getScene('Game'), c = window.__controls;
+    c.flashlight = o.flash; c.health = 100;
+    Object.assign(s.player, o.player, { vx: 0, vy: 0, kx: 0, ky: 0, immune: 0 });
+    const g = s.guard;
+    g.reset();
+    Object.assign(g, o.guard, { frozen: false, hold: !o.walk });
+    if (o.state) g.enter(o.state);
+    s.cameras.main.centerOn(o.player.x, o.player.y);
+    s.lastLight.x = NaN;               // force the light (and the flashlight samples) to rebuild
+  }, o);
+  const state = () => page.evaluate(() => {
+    const s = window.game.scene.getScene('Game'), g = s.guard;
+    return { state: g.state, meter: Math.round(g.meter), health: window.__controls.health, gx: Math.round(g.x), gy: Math.round(g.y), clock: +s.clock.toFixed(2) };
+  });
+  /** Wait (game time, at most `limit` s) until the guard is in one of `states`. */
+  const waitFor = async (states, limit) => {
+    const t0 = (await state()).clock;
+    for (;;) {
+      const st = await state();
+      if (states.includes(st.state)) return { ...st, after: +(st.clock - t0).toFixed(2) };
+      if (st.clock - t0 > limit) return { ...st, after: null };
+      await page.waitForTimeout(60);
+    }
+  };
+  const hold = async (keys, ms) => { for (const k of keys) await page.keyboard.down(k); await page.waitForTimeout(ms); for (const k of keys) await page.keyboard.up(k); };
+
+  // 1. In the guard's beam, close: suspicious quickly, then pursuit (meter 150/s near, 60/s far)
+  await setup({ flash: false, player: { x: 470, y: 300, face: Math.PI }, guard: { x: 330, y: 300, face: 0 } });
+  let r = await waitFor(['pursuit'], 4);
+  check('in the guard beam (140 u): pursuit within ~1 s', r.after !== null && r.after < 1.6, r);
+  await page.screenshot({ path: path.join(outDir, '13_pursuit.png') });
+
+  // 2. In the dark, in the view cone but outside the beam, flashlight off, 150 u away: not seen
+  await setup({ flash: false, player: { x: 440, y: 330, face: Math.PI }, guard: { x: 330, y: 430, face: 0 } });
+  await page.waitForTimeout(1500);
+  r = await state();
+  check('dark, outside the beam, 150 u: not noticed', r.state === 'patrol' && r.meter === 0, r);
+
+  // 3. Same place with the flashlight on: noticed (lit player, 70/s)
+  await setup({ flash: true, player: { x: 440, y: 330, face: -Math.PI / 2 }, guard: { x: 330, y: 430, face: 0 } });
+  r = await waitFor(['suspicious', 'pursuit'], 3);
+  check('same place, flashlight on: suspicious', r.after !== null, r);
+
+  // 4. The player's flashlight light is seen through the kitchen door; the player is behind a wall
+  await setup({ flash: true, player: { x: 405, y: 160, face: Math.PI }, guard: { x: 330, y: 290, face: -Math.PI / 2 - 0.15 } });
+  r = await waitFor(['suspicious'], 4);
+  check('flashlight light seen through a door: suspicious', r.after !== null, r);
+  await page.screenshot({ path: path.join(outDir, '14_light_noticed.png') });
+  r = await waitFor(['investigating'], 8);
+  check('... then investigates the light', r.after !== null, r);
+
+  // 5. Pursuit -> caught: health 100 -> 65, knocked back, guard keeps chasing
+  await setup({ flash: true, player: { x: 180, y: 300, face: -Math.PI / 2 }, guard: { x: 180, y: 160, face: Math.PI / 2 }, state: 'pursuit' });
+  const t5 = (await state()).clock;
+  for (;;) { r = await state(); if (r.health < 100 || r.clock - t5 > 4) break; await page.waitForTimeout(50); }
+  check('pursuit: caught, health 65', r.health === 65, r);
+  r = await state();
+  check('... guard still in pursuit', r.state === 'pursuit', r);
+
+  // 6. Break the line of sight and get away (bedroom 2 is > 4 C of path from the last seen point): pursuit -> search -> alert
+  await setup({ flash: false, player: { x: -200, y: 640, face: Math.PI }, guard: { x: 180, y: 120, face: Math.PI / 2 }, state: 'pursuit' });
+  await page.evaluate(() => { const g = window.game.scene.getScene('Game').guard; g.lastSeen = { x: 180, y: 220 }; g.seenAgo = 0; });
+  r = await waitFor(['search'], 5);
+  check('lost sight: search', r.after !== null, r);
+  await page.screenshot({ path: path.join(outDir, '15_search.png') });
+  r = await waitFor(['alert'], 16);
+  check('... then alert', r.after !== null && r.after > 3, r);
+
+  // 7. Three catches -> health 0 -> back to the checkpoint
+  await setup({ flash: true, player: { x: 180, y: 300, face: -Math.PI / 2 }, guard: { x: 180, y: 240, face: Math.PI / 2 }, state: 'pursuit' });
+  await page.evaluate(() => { window.__controls.health = 30; });
+  const t7 = (await state()).clock;
+  for (;;) { r = await state(); if (r.health === 100 || r.clock - t7 > 4) break; await page.waitForTimeout(50); }
+  const pl = await page.evaluate(() => { const p = window.game.scene.getScene('Game').player; return { x: Math.round(p.x), y: Math.round(p.y) }; });
+  check('health 0: back to the checkpoint, health 100, guard patrolling', r.health === 100 && r.state === 'patrol' && pl.x === 180 && pl.y === 690, { ...r, player: pl });
+
+  // 8. Walk into a guard that stands still and ignores the player: still solid
+  await setup({ flash: true, player: { x: 180, y: 520, face: -Math.PI / 2 }, guard: { x: 180, y: 340, face: Math.PI / 2 } });
+  await page.evaluate(() => { window.game.scene.getScene('Game').guard.frozen = true; });
+  await hold(['KeyW'], 3000);
+  const b = await page.evaluate(() => { const s = window.game.scene.getScene('Game'); return { py: Math.round(s.player.y), gy: Math.round(s.guard.y) }; });
+  check('walk into a frozen guard: blocked', b.py - b.gy >= 41, b);
+
+  console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'no page errors');
+  console.log(failed ? `${failed} check(s) failed` : 'all checks passed');
+  await browser.close(); server.close();
+  process.exit(failed || errors.length ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });
