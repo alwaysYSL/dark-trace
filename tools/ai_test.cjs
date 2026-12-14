@@ -176,7 +176,7 @@ const server = http.createServer((req, res) => {
   r = await waitFor(['suspicious', 'pursuit'], 2);
   check('standing at the same spot: seen', r.after !== null, r);
 
-  // 16. Without the flashlight: a dark silhouette of the guard within 4 C in the line of sight, nothing further away
+  // 16. Without the flashlight: a dark silhouette of the guard anywhere in the line of sight
   const sil = async (gy, flash = false) => {
     await setup({ flash, player: { x: 180, y: 640, face: flash ? -Math.PI / 2 : Math.PI / 2 }, guard: { x: 180, y: gy, face: -Math.PI / 2 } });
     await page.evaluate(() => { window.game.scene.getScene('Game').guard.frozen = true; });
@@ -186,10 +186,17 @@ const server = http.createServer((req, res) => {
   r = await sil(440);
   check('guard 200 u away in the dark: opaque silhouette and lamp', r.alpha > 0.8 && r.lit < 0.05 && r.glare, r);
   await page.screenshot({ path: path.join(outDir, '20_silhouette.png') });
-  r = await sil(378);
-  check('guard 262 u away: the silhouette is fading out', r.alpha > 0.03 && r.alpha < 0.5, r);
   r = await sil(240);
-  check('guard 400 u away: no silhouette, lamp still seen', r.alpha < 0.05 && r.glare, r);
+  check('guard 400 u away in the line of sight: still a silhouette', r.alpha > 0.9 && r.lit < 0.05 && r.glare, r);
+  // the guard goes behind a wall: hidden, and a ghost stays where it was last seen, then fades
+  const ghost = () => page.evaluate(() => { const s = window.game.scene.getScene('Game'); return { alpha: +s.guard.alpha.toFixed(2), t: +s.ghost.t.toFixed(1), x: Math.round(s.ghost.x), y: Math.round(s.ghost.y) }; });
+  await page.evaluate(() => { const g = window.game.scene.getScene('Game').guard; g.x = 800; g.y = -100; });
+  await wait(500);
+  r = await ghost();
+  check('guard behind walls: hidden, ghost at the last seen place', r.alpha < 0.05 && r.t > 2.5 && r.x === 180 && r.y === 240, r);
+  await wait(4000);
+  r = await ghost();
+  check('... the ghost is gone after 4 s', r.t === 0, r);
   r = await sil(440, true);
   check('guard 200 u away in the player\'s beam: fully lit', r.alpha > 0.95 && r.lit > 0.95, r);
 
