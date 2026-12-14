@@ -35,7 +35,7 @@ const server = http.createServer((req, res) => {
         const s = window.game.scene.getScene('Game');
         s.scene.pause();
         window.game.scene.getScene('UI').scene.setVisible(false);
-        s.fog.setVisible(false); s.warm.setVisible(false); s.guardBeam.setVisible(false); s.icon.setVisible(false); s.iconText.setVisible(false); s.guard.frozen = true; s.alertArrow.setVisible(false); s.traceG.setVisible(false);
+        s.fog.setVisible(false); s.warm.setVisible(false); s.icon.setVisible(false); s.iconText.setVisible(false); s.guard.frozen = true; s.alertArrow.setVisible(false); s.traceG.setVisible(false);
         const gait = { phase: ph, amp: 1, step: 0 };
         // place both on an empty floor spot, facing right
         s.playerRig.update(470, 300, 0, { gait: who === 'player' ? gait : { phase: 0, amp: 0, step: 0 }, flashlightUp: up });
