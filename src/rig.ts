@@ -3,7 +3,7 @@
 // Part data comes from tools/process_rig.py (assets/rig/rig.json).
 import * as Phaser from 'phaser';
 import rigData from '../assets/rig/rig.json';
-import { FOOT_SPREAD, footForward, type Gait } from './gait';
+import { FOOT_SPREAD, footCycle, footForward, type Gait } from './gait';
 
 type PartImg = { key: string; origin: number[]; size: number[] };
 type ArmData = { upper: PartImg; lower: PartImg; shoulder: number[]; upperAngle: number; lowerAngle: number; upperLen: number; lowerLen: number };
@@ -13,6 +13,7 @@ type CharData = {
   arms: { L: ArmData; R: ArmData };
   boot: PartImg & { length: number }; trousers: PartImg & { length: number };
   hang: { L: HangData; R: HangData };
+  crouch: { torso: PartImg; thigh: PartImg & { knee: number } };
 };
 const data = rigData as unknown as { pxPerUnit: number; characters: Record<'P' | 'G', CharData>; items: Record<string, PartImg> };
 
@@ -84,31 +85,31 @@ export type Pose = {
   crouch?: boolean;
 };
 
-// Crouch, seen from above: the knees come forward and apart, so the shortened legs and the boots show
-// ahead of the torso on both sides of the head; the back bends forward and the head sinks into the
-// shoulders (further from the camera: smaller); the empty hands rest forward near the knees; the body
-// is close to the floor, so its shadow is smaller and darker. Steps are short.
-export type CrouchStyle = {
-  knee: Vec;          // knee position (y mirrored per side)
-  step: number;       // knee forward/back while walking
-  body: number;       // torso scale loss
-  head: number;       // head scale loss
-  lean: number;       // shoulders forward
-  headLean: number;   // head forward (into the shoulders)
-  hands: number;      // empty hands: swing position (0 = hanging, 1 = front of the swing)
-  dim: number;        // darken the body (lower, further from the light): 0 = none
-};
-export const CROUCH_STYLES: Record<'A' | 'B', CrouchStyle> = {
-  // A: sneaking, knees forward, close to the body
-  A: { knee: { x: 22, y: 12 }, step: 4, body: 0.08, head: 0.15, lean: 3, headLean: 5, hands: 1, dim: 0 },
-  // B: the same pose, and the whole body a little darker (lower, further from the light)
-  B: { knee: { x: 22, y: 12 }, step: 4, body: 0.08, head: 0.15, lean: 3, headLean: 5, hands: 1, dim: 0.22 },
+// Crouch, seen from above. The body is pitched forward: the shoulders and the head move forward, the hips
+// back, and more of the back shows (a separate crouched torso sprite, tools/process_rig.py). The thighs
+// point forward and out from under the torso and end in the knees at its front corners; the boots are
+// tucked under the hips. Empty hands rest on the knees. Walking, the knees move forward and back in turn,
+// and the boot of the trailing leg shows behind the body. The thigh sprite is pinned at the knee and its
+// hip end slides under the torso, so it is never stretched.
+const CROUCH = {
+  hip: { x: -8, y: 8 },        // hip joint (y mirrored per side)
+  knee: { x: 15.5, y: 19 },    // knee at rest
+  kneeStep: 6,                 // the knee moves this far forward / back with each step
+  kneeIn: 1.5,                 // ... and this far in toward the body when it is forward
+  foot: { x: -6, y: 12.5 },    // heel at rest, under the hips
+  footBack: 9,                 // the trailing foot reaches this far back
+  footFwd: 6,                  // the leading foot comes this far forward (under the knee)
+  toeOut: 0.25,                // boots turned out, rad
+  lean: 5,                     // the upper body is this far forward
+  headLean: 2,                 // ... and the head this much further
+  body: 0.04,                  // torso scale loss (lower: further from the camera)
+  head: 0.08,                  // head scale loss
+  hands: 1,                    // empty hands: swing position (0 = hanging, 1 = front of the swing), on the knees
+  dim: 0.22,                   // the whole body is darker (lower, further from the light)
+  gaitAmp: 0.5,                // gait amplitude at full crouch speed (crouch speed / walking speed): full knee movement from here
 };
 const CROUCH_TIME = 0.15;            // s to crouch / stand up
 const CROUCH_SHADOW = 0.85;          // shadow size while crouched
-let crouchStyle: CrouchStyle = CROUCH_STYLES.B;
-/** previews: switch the crouch style */
-export function setCrouchStyle(k: 'A' | 'B') { crouchStyle = CROUCH_STYLES[k]; }
 
 export class CharacterRig {
   readonly images: Phaser.GameObjects.Image[] = [];
@@ -116,7 +117,8 @@ export class CharacterRig {
   private torso: Phaser.GameObjects.Image;
   private head: Phaser.GameObjects.Image;
   private arm: Record<'L' | 'R', { up: Phaser.GameObjects.Image; lo: Phaser.GameObjects.Image; d: ArmData }>;
-  private legs: { tr: Phaser.GameObjects.Image; boot: Phaser.GameObjects.Image }[] = [];
+  private legs: { tr: Phaser.GameObjects.Image; boot: Phaser.GameObjects.Image; thigh: Phaser.GameObjects.Image }[] = [];
+  private torsoCrouch: Phaser.GameObjects.Image;
   private held: Phaser.GameObjects.Image | null = null;
   private hang: Record<'L' | 'R', { up: Phaser.GameObjects.Image; lo: Phaser.GameObjects.Image; hand: Phaser.GameObjects.Image }>;
   private radio: Phaser.GameObjects.Image | null = null;
@@ -131,7 +133,8 @@ export class CharacterRig {
   private turnPhase = 0;
   private turnAmp = 0;
   private raise = 1;                 // 0 = empty hands at the sides, 1 = flashlight grip
-  private crouchK = 0;               // 0 = standing, 1 = crouched (eased)
+  private crouchK = 0;               // 0 = standing, 1 = crouched
+  private ck = 0;                    // ... eased
   private tint = 0xffffff;
   private shade = 1;                 // 1 = lit, 0 = dark silhouette (setShade)
   /** world position of the lamp at the tip of the held flashlight (null while it is lowered) */
@@ -164,13 +167,14 @@ export class CharacterRig {
       return im;
     };
     this.shadow = scene.add.image(0, 0, CharacterRig.shadowTexture(scene)).setDepth(depth - 0.05).setAlpha(0.42);
-    for (let i = 0; i < 2; i++) this.legs.push({ tr: img(this.d.trousers, 1), boot: img(this.d.boot, 2) });
+    for (let i = 0; i < 2; i++) this.legs.push({ tr: img(this.d.trousers, 1), boot: img(this.d.boot, 2), thigh: img(this.d.crouch.thigh, 2.5) });
     if (opts.item) this.held = img(data.items[opts.item], 3);
     this.arm = {
       L: { lo: img(this.d.arms.L.lower, 4), up: img(this.d.arms.L.upper, 5), d: this.d.arms.L },
       R: { lo: img(this.d.arms.R.lower, 4), up: img(this.d.arms.R.upper, 5), d: this.d.arms.R },
     };
     this.torso = img(this.d.parts.torso, 6);
+    this.torsoCrouch = img(this.d.crouch.torso, 6.1);
     const hangImgs = (h: HangData) => ({ lo: img(h.lower, 6.3), hand: img(h.hand, 6.5), up: img(h.upper, 6.7) });
     this.hang = { L: hangImgs(this.d.hang.L), R: hangImgs(this.d.hang.R) };
     if (opts.radio) this.radio = img(data.items.I3_radio, 7);
@@ -198,7 +202,7 @@ export class CharacterRig {
     this.applyArmAlpha();
   }
 
-  /** Cross-fade between the two arm sets while the flashlight is raised or lowered. */
+  /** Cross-fade between the two arm sets while the flashlight is raised or lowered, and into the crouch sprites. */
   private applyArmAlpha() {
     const grip = clamp((this.raise - 0.25) / 0.5, 0, 1);
     for (const side of ['L', 'R'] as const) {
@@ -207,6 +211,10 @@ export class CharacterRig {
       for (const im of [h.up, h.lo, h.hand]) im.setVisible(grip < 1).setAlpha(this.alpha * (1 - grip));
     }
     if (this.held) this.held.setVisible(grip > 0).setAlpha(this.alpha * grip);
+    // crouch: the crouched torso and the thighs fade in over the standing body
+    const ck = this.ck;
+    this.torso.setVisible(ck < 1);
+    for (const im of [this.torsoCrouch, ...this.legs.map((l) => l.thigh)]) im.setVisible(ck > 0).setAlpha(this.alpha * ck);
   }
 
   /**
@@ -243,23 +251,25 @@ export class CharacterRig {
     this.raise = this.ready && dt > 0 ? clamp(this.raise + (up ? 1 : -1) * dt / RAISE_TIME, 0, 1) : up ? 1 : 0;
     const cr = pose.crouch ?? false;
     this.crouchK = this.ready && dt > 0 ? clamp(this.crouchK + (cr ? 1 : -1) * dt / CROUCH_TIME, 0, 1) : cr ? 1 : 0;
-    const ck = this.crouchK * this.crouchK * (3 - 2 * this.crouchK);
+    const ck = (this.ck = this.crouchK * this.crouchK * (3 - 2 * this.crouchK));
+    // crouched, the gait amplitude is lower (slower); the crouch walk uses its own, full from crouch speed
+    const C = CROUCH, camp = clamp(amp / C.gaitAmp, 0, 1), wamp = amp + (camp - amp) * ck;
     this.ready = true;
 
     const frame = (ox: number, oy: number, rot: number): Place => {
       const c = Math.cos(rot), s = Math.sin(rot);
       return (im, p, localRot) => im.setPosition(ox + p.x * c - p.y * s, oy + p.x * s + p.y * c).setRotation(rot + localRot);
     };
-    const sway = ph * SWAY * amp;
+    const sway = ph * SWAY * wamp;
     const legRot = this.legRot, bodyRot = this.torsoRot + sway;
     // the upper body shifts sideways over the planted foot (walking) or with a slow weight shift (standing)
     const lat = -Math.cos(g.phase) * LEAN * amp + Math.sin(t * 0.45) * IDLE_SHIFT * idle;
     const placeLeg = frame(x, y, legRot);
-    const cs = crouchStyle, fw = cs.lean * ck;   // crouched: the whole upper body leans forward
-    // tint: darker when crouched (style B) and toward a cold dark silhouette when unlit (setShade)
-    const lit = 1 - cs.dim * ck, shd = this.shade;
+    const fw = C.lean * ck;   // crouched: the whole upper body is further forward
+    // tint: darker when crouched and toward a cold dark silhouette when unlit (setShade)
+    const lit = 1 - C.dim * ck, shd = this.shade;
     const ch = (dark: number) => Math.round(255 * lit * (dark + (1 - dark) * shd));
-    const tint = (ch(0.42) << 16) | (ch(0.46) << 8) | ch(0.55);
+    const tint = (ch(0.22) << 16) | (ch(0.25) << 8) | ch(0.31);   // the silhouette is opaque, so it is this dark by itself
     if (tint !== this.tint) { this.tint = tint; for (const im of this.images) im.setTint(tint); }
     const placeBody = frame(x - Math.sin(this.torsoRot) * lat + Math.cos(this.torsoRot) * fw, y + Math.cos(this.torsoRot) * lat + Math.sin(this.torsoRot) * fw, bodyRot);
 
@@ -276,17 +286,22 @@ export class CharacterRig {
       const f = footForward(g, side) * reach + side * Math.sin(this.turnPhase) * TURN_STEP * this.turnAmp;
       const half = this.d.boot.length * 0.45;
       const stand = { x: ca * f - Math.cos(bootRot) * half, y: side * FOOT_SPREAD + sa * f - Math.sin(bootRot) * half };
-      // crouched: the trousers end at the knee and the boot (toe forward) covers the cut end
-      const kf = (footForward(g, side) / 24) * cs.step;
-      const knee = { x: cs.knee.x + ca * kf, y: side * cs.knee.y + sa * kf * 0.5 };
-      const heel = { x: stand.x + (knee.x - stand.x) * ck, y: stand.y + (knee.y - stand.y) * ck };
+      // crouched: thigh from the hip to the knee (pinned at the knee), shin (the trousers) from the knee
+      // back to the boot, which is under the hips or, for the trailing leg, behind the body
+      const cy = footCycle(g, side) * camp + side * Math.sin(this.turnPhase) * 0.4 * this.turnAmp;
+      const knee = { x: C.knee.x + ca * C.kneeStep * cy, y: side * (C.knee.y - C.kneeIn * Math.max(cy, 0)) + sa * C.kneeStep * 0.5 * cy };
+      const fr = cy < 0 ? C.footBack : C.footFwd;
+      const tuck = { x: C.foot.x + ca * fr * cy, y: side * C.foot.y + sa * fr * 0.5 * cy };
+      const heel = { x: stand.x + (tuck.x - stand.x) * ck, y: stand.y + (tuck.y - stand.y) * ck };
       const hip = { x: HIP.x, y: side * HIP.y };
-      const v = { x: heel.x - hip.x, y: heel.y - hip.y };
+      const from = { x: hip.x + (knee.x - hip.x) * ck, y: hip.y + (knee.y - hip.y) * ck };
+      const v = { x: heel.x - from.x, y: heel.y - from.y };
       const len = Math.max(3, Math.hypot(v.x, v.y));
-      const { tr, boot } = this.legs[i];
-      placeLeg(boot, heel, bootRot);
-      placeLeg(tr, hip, Math.atan2(v.y, v.x));
+      const { tr, boot, thigh } = this.legs[i];
+      placeLeg(boot, heel, bootRot + side * C.toeOut * ck);
+      placeLeg(tr, from, Math.atan2(v.y, v.x));
       tr.setDisplaySize(len + 2, this.d.trousers.size[1]);
+      placeLeg(thigh, knee, Math.atan2(knee.y - side * C.hip.y, knee.x - C.hip.x));
     });
 
     // arms. Flashlight up: two-bone IK, both hands grip it in front of the chest. The grip is aimed
@@ -315,18 +330,21 @@ export class CharacterRig {
       (['L', 'R'] as const).forEach((side, i) => {
         // swing: +1 = front of the swing, -1 = back; opposite to the leg on that side.
         // Crouched: the hands rest forward near the knees and only move a little.
-        const sw = (i ? -1 : 1) * ph * amp * (1 - 0.8 * ck) + cs.hands * ck;
+        const sw = (i ? -1 : 1) * ph * amp * (1 - 0.8 * ck) + C.hands * ck;
         this.hangArm(side, sw, breath * BREATH_ARM, placeBody);
       });
     }
 
-    const scale = (1 + BOB * ph2 * amp + BREATH * breath) * (1 - cs.body * ck);
-    const ts = this.d.parts.torso.size, hs = this.d.parts.head.size, hk = (1 + BOB * 0.6 * ph2 * amp) * (1 - cs.head * ck);
+    const scale = (1 + BOB * ph2 * wamp + BREATH * breath) * (1 - C.body * ck);
+    const ts = this.d.parts.torso.size, hs = this.d.parts.head.size, hk = (1 + BOB * 0.6 * ph2 * wamp) * (1 - C.head * ck);
     placeBody(this.torso, { x: 0, y: 0 }, 0);
     this.torso.setDisplaySize(ts[0] * scale, ts[1] * scale);
+    const tc = this.d.crouch.torso.size;
+    placeBody(this.torsoCrouch, { x: 0, y: 0 }, 0);
+    this.torsoCrouch.setDisplaySize(tc[0] * scale, tc[1] * scale);
     if (this.radio) placeBody(this.radio, { x: -2, y: this.d.arms.L.shoulder[1] * 0.62 }, -0.25);
     const hp = this.d.parts.head.pos;
-    placeBody(this.head, { x: hp[0] + (cs.headLean - cs.lean) * ck, y: hp[1] }, face + sway * 0.4 + HEAD_LOOK * Math.sin(t * 0.7) * idle - bodyRot);
+    placeBody(this.head, { x: hp[0] + C.headLean * ck, y: hp[1] }, face + sway * 0.4 + HEAD_LOOK * Math.sin(t * 0.7) * idle - bodyRot);
     this.head.setDisplaySize(hs[0] * hk, hs[1] * hk);
   }
 

@@ -1,12 +1,15 @@
 import * as Phaser from 'phaser';
 import { controls } from '../controls';
+import { SILENT_AMP } from '../gait';
 
 // HUD layout in reference pixels (1280x720, mockup v3 with HUD x1.25), scaled by screen height.
 const REF_H = 720;
 const JOY_R = 97;          // joystick ring radius
 const KNOB_R = 40;
 const JOY_GRAB = 1.6;      // touches within 1.6x the ring radius grab the joystick
-const SPRINT_PUSH = 1.25;  // finger further than 1.25x the ring radius from the centre: sprint (GDD 4.3)
+const JOY_DEAD = 0.12;     // pushes smaller than this fraction of the ring radius do nothing; the rest is rescaled to 0..1
+const SPRINT_PUSH = 1.45;  // finger further than this many ring radii from the centre: sprint (GDD 4.3) ...
+const SPRINT_KEEP = 1.25;  // ... until it comes back inside this
 const LOOK_R = 80;         // drag distance for a full look / peek
 const BTN_R = 47;          // secondary button radius
 const TEXT = '#d8d4c8';
@@ -55,7 +58,7 @@ export class UIScene extends Phaser.Scene {
     this.edgeIcon = this.add.graphics();
     this.edgeText = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: '800', color: '#c9a14a' }).setOrigin(0.5).setVisible(false);
     this.message = this.add.text(0, 0, '', { fontFamily: 'sans-serif', fontStyle: 'bold', color: TEXT, stroke: '#000000', strokeThickness: 5 }).setOrigin(0.5).setAlpha(0);
-    this.hint = this.add.text(0, 0, 'Prototipe Phase 2B · kiri: gerak (geser sedikit: pelan, melewati ring: sprint) · kanan: geser untuk melihat · WASD + mouse · Shift: sprint · C: jongkok (di balik barang: sembunyi) · F: senter', { fontFamily: 'sans-serif', color: 'rgba(216,212,200,0.55)' }).setOrigin(0, 1);
+    this.hint = this.add.text(0, 0, 'Prototipe 2B · kiri: gerak (lingkaran kecil: senyap, lewat ring: sprint) · kanan: geser untuk melihat · WASD · Shift: sprint · Z: pelan · C: jongkok (di balik barang: sembunyi) · F: senter', { fontFamily: 'sans-serif', color: 'rgba(216,212,200,0.55)' }).setOrigin(0, 1);
     this.fps = this.add.text(0, 0, '', { fontFamily: 'monospace', color: 'rgba(216,212,200,0.55)' }).setOrigin(1, 1);
     this.fullBtn = this.add.text(0, 0, '⛶', { fontFamily: 'sans-serif', color: TEXT }).setOrigin(1, 0).setInteractive({ useHandCursor: true });
     this.fullBtn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, () => this.scale.toggleFullscreen());
@@ -113,12 +116,13 @@ export class UIScene extends Phaser.Scene {
     this.crouchBtn.setPosition(W - 312 * u, H - 88 * u).setScale(u);
     (this.crouchBtn.getByName('label') as Phaser.GameObjects.Text).setFontSize('14px').setPosition(0, BTN_R - 18);
 
-    this.joyBase = this.restPos();
-    if (this.joyPointer === null) this.joyKnob = { ...this.joyBase };
+    if (this.joyPointer === null) { this.joyBase = this.restPos(); this.joyKnob = { ...this.joyBase }; }
   }
 
-  // Left side: fixed joystick. A touch counts if it starts within JOY_GRAB x radius of the ring,
-  // or anywhere in the lower-left zone, and is always measured from the fixed centre.
+  // Left side: joystick. A touch inside the ring uses the ring where it is. A touch that starts outside it
+  // (within JOY_GRAB x radius, or anywhere in the lower-left zone) moves the ring under the finger, so the
+  // push always starts from zero and a touch far from the ring can't sprint at once. The ring goes back
+  // to its place when the finger lifts.
   // Right side: look drag. Measured from where the finger went down (floating, no fixed ring).
   private onDown(p: Phaser.Input.Pointer, over: Phaser.GameObjects.GameObject[]) {
     if (over.length) return;
@@ -126,6 +130,10 @@ export class UIScene extends Phaser.Scene {
     const nearJoy = Math.hypot(p.x - this.joyBase.x, p.y - this.joyBase.y) < JOY_R * JOY_GRAB * this.u;
     if (this.joyPointer === null && (nearJoy || (p.x < W * 0.4 && p.y > H * 0.35))) {
       this.joyPointer = p.id;
+      const R = JOY_R * this.u;
+      if (Math.hypot(p.x - this.joyBase.x, p.y - this.joyBase.y) > R) {
+        this.joyBase = { x: Phaser.Math.Clamp(p.x, R, W - R), y: Phaser.Math.Clamp(p.y, R, H - R) };
+      }
       this.moveJoy(p);
     } else if (this.lookPointer === null && p.x >= W * 0.5) {
       this.lookPointer = p.id;
@@ -141,8 +149,9 @@ export class UIScene extends Phaser.Scene {
     const d = Math.hypot(dx, dy);
     if (d > R) { dx *= R / d; dy *= R / d; }
     this.joyKnob = { x: this.joyBase.x + dx, y: this.joyBase.y + dy };
-    controls.joyX = dx / R; controls.joyY = dy / R;
-    controls.sprint = d > R * SPRINT_PUSH;
+    const m = Math.min(1, d / R), out = m <= JOY_DEAD ? 0 : (m - JOY_DEAD) / (1 - JOY_DEAD);
+    controls.joyX = d > 0 ? (dx / Math.min(d, R)) * out : 0; controls.joyY = d > 0 ? (dy / Math.min(d, R)) * out : 0;
+    controls.sprint = d > R * (controls.sprint ? SPRINT_KEEP : SPRINT_PUSH);
   }
 
   private onMove(p: Phaser.Input.Pointer) {
@@ -161,6 +170,7 @@ export class UIScene extends Phaser.Scene {
     if (p.id === this.joyPointer) {
       this.joyPointer = null;
       controls.joyX = 0; controls.joyY = 0; controls.sprint = false;
+      this.joyBase = this.restPos();
       this.joyKnob = { ...this.joyBase };
     } else if (p.id === this.lookPointer) {
       this.lookPointer = null;
@@ -201,6 +211,12 @@ export class UIScene extends Phaser.Scene {
     this.joyRing.clear()
       .lineStyle(3 * u, 0xd8d4c8, active ? 0.5 : 0.3).strokeCircle(this.joyBase.x, this.joyBase.y, JOY_R * u)
       .fillStyle(0xd8d4c8, active ? 0.4 : 0.22).fillCircle(this.joyKnob.x, this.joyKnob.y, KNOB_R * u);
+    // silent zone: inside this circle the push is below the speed at which footsteps make a sound
+    const silentR = (JOY_DEAD + SILENT_AMP * (1 - JOY_DEAD)) * JOY_R * u;
+    const push = Math.hypot(this.joyKnob.x - this.joyBase.x, this.joyKnob.y - this.joyBase.y);
+    const silent = active && push > JOY_DEAD * JOY_R * u && push < silentR;
+    this.joyRing.lineStyle((silent ? 2.5 : 1.5) * u, silent ? 0x5f93a8 : 0xd8d4c8, silent ? 0.8 : active ? 0.28 : 0.16)
+      .strokeCircle(this.joyBase.x, this.joyBase.y, silentR);
     if (controls.sprinting) {
       // sprint: green arc on the outside of the ring, toward the push direction
       const a = Math.atan2(this.joyKnob.y - this.joyBase.y, this.joyKnob.x - this.joyBase.x);

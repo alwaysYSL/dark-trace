@@ -214,10 +214,10 @@ Pemain dan penjaga memakai **rig 2D** (`src/rig.ts`): badan, kepala, lengan atas
 - **Kaki:** sepatu tidak pernah direntangkan, celana direntangkan dari pinggul ke tumit, sehingga kaki selalu tersambung ke badan. Kaki belakang tetap lebih dekat dan sebagian besar tertutup ransel. Tiap kaki bergerak dalam dua tahap: menapak (bergerak mundur dengan laju tetap saat badan melewatinya), lalu mengayun cepat ke depan. Kaki melangkah searah gerakan, bukan arah hadap, jadi jalan menyamping dan mundur terbaca benar (jangkauan langkah menyamping 40% dari langkah maju).
 - **Penjaga:** sama, ditambah radio kecil di bahu kiri (`I3_radio.png`). Radio ini bisa dipakai untuk animasi meraih radio saat waspada (Phase 2).
 - **Badan:** bahu berputar ±6,3° setiap langkah (kepala ikut 40%), badan bergeser 1,2 unit ke sisi kaki yang menapak dan membesar-mengecil 1,5% mengikuti langkah.
-- **Jongkok** (dibuat ulang setelah playtest 2B, karena dari atas hampir tidak terlihat): dalam 0,15 detik lutut maju dan melebar ke depan badan (lutut di 22 u depan, ±12 u ke samping), jadi celana yang memendek dan sepatu terlihat di kiri-kanan kepala. Badan condong 3 u ke depan dan mengecil 8%, kepala turun masuk ke bahu (−15%, maju 5 u), tangan kosong bertumpu di depan dekat lutut dan hanya bergerak sedikit, bayangan lebih kecil dan lebih pekat, dan seluruh badan sedikit lebih gelap (−22%) karena lebih rendah. Varian tanpa gelap (A) tetap ada di `src/rig.ts` (`CROUCH_STYLES`). Perbandingan: `docs/playtest/18_crouch_styles.png` (dibuat dengan `tools/crouch_preview.cjs`).
+- **Jongkok** (dibuat ulang lagi: pose lama terbaca seperti duduk dengan kaki ke depan): dalam 0,15 detik badan condong ke depan (bahu dan kepala maju 5–7 u, pinggul mundur) dan diganti sprite badan jongkok yang punggungnya lebih panjang dan sedikit lebih sempit. Paha keluar dari bawah badan ke depan-samping dan berakhir di lutut (15,5 u depan, ±19 u samping); sepatu terlipat di bawah pinggul. Tangan kosong bertumpu di lutut. Saat jalan jongkok, lutut maju-mundur bergantian (±6 u), sepatu kaki belakang terlihat di belakang badan (sampai 9 u), dan amplitudo langkah dihitung terhadap kecepatan jongkok supaya gerak lutut penuh pada 70 u/dtk. Kepala −8%, badan −4%, bayangan lebih kecil, seluruh badan −22% lebih gelap. Sprite `{P,G}_thigh` (paha dengan lutut membulat) dan `{P,G}_torso_crouch` dibuat `tools/process_rig.py` dari art berdiri, tidak di-skala saat runtime; angkanya ada di `CROUCH` (`src/rig.ts`). Perbandingan berdiri/jongkok: `docs/playtest/18_crouch_styles.png` (dibuat dengan `tools/crouch_preview.cjs`).
 - **Diam:** karakter tidak membeku. Ia bernapas (±4 detik per napas, badan ±1,5%, lengan menggantung ikut bergerak 0,3 unit), kepala bergerak sedikit (±1,7°) dan berat badan berpindah pelan ke kiri-kanan (±0,7 unit).
 - **Berbelok:** kepala dan arah senter langsung mengikuti arah hadap, badan menyusul (tertinggal paling banyak 20°), kaki paling akhir (paling banyak 43°). Saat berdiri, kaki tetap menapak selama arah hadap berubah kurang dari ±26°. Lebih dari itu kaki melangkah kecil di tempat.
-- **Ritme:** panjang langkah bertambah dengan kecepatan (34 unit + 0,18 × kecepatan): ±56 unit (0,9 C, 2,2 langkah/detik) untuk penjaga dan 70 unit (1,1 C, 2,9 langkah/detik) untuk pemain. Fase langkah dihitung dari jarak yang benar-benar ditempuh, sehingga animasi berhenti saat menabrak dinding dan melambat saat joystick hanya didorong sedikit. Saat berhenti, langkah diselesaikan dulu sampai kedua kaki merapat.
+- **Ritme:** panjang langkah bertambah dengan kecepatan: 22 unit + 0,27 × kecepatan sampai kecepatan jalan (130 u/s), lalu 0,17 × kecepatan di atasnya. Hasilnya 40 unit (1,6 langkah/detik) pada dorongan setengah, 57 unit (2,3 langkah/detik) saat jalan, dan 71 unit (3,0 langkah/detik) saat sprint. Jangkauan kaki mengikuti panjang langkah (80%-nya, 58,5% di depan badan), jadi kaki yang menapak hanya bergeser ±20% dari satu langkah di semua kecepatan (sebelumnya 29–55%). Fase langkah dihitung dari jarak yang benar-benar ditempuh, sehingga animasi berhenti saat menabrak dinding dan melambat saat joystick hanya didorong sedikit. Saat berhenti, langkah diselesaikan dulu sampai kedua kaki merapat.
 - **Akselerasi:** pemain mencapai kecepatan penuh dan berhenti dalam ±0,15 detik. Penjaga melambat sebelum titik berhenti dan mulai pelan lagi setelahnya.
 - **Jejak kaki penjaga** (Bagian 3.5) dibuat tepat di posisi kaki yang menapak.
 
@@ -278,7 +278,7 @@ Kegelapan adalah pilar DARK TRACE, jadi deteksi visual ditentukan oleh **cahaya*
 
 | Kondisi pemain | Penjaga bisa melihat sampai | Laju meter (per detik) |
 |---|---|---|
-| Di dalam **sorotan senter penjaga** (±0,3 rad × 340 u) | 340 u (5,3 C) | 150 dekat (≤ 2 C), turun ke 60 di ujung sorotan |
+| Di dalam **sorotan senter penjaga** (±0,3 rad × 340 u) | 340 u (5,3 C) | 150 dekat (≤ 2 C), turun ke 60 di ujung sorotan. Di luar 60% setengah-sudut sorotan laju turun sampai 50% di tepi |
 | Di kerucut pandang penjaga (±0,9 rad) di luar sorotan, **senter pemain menyala** | 300 u | 70 |
 | Di kerucut pandang, di luar sorotan, **senter mati** (gelap) | 96 u (1,5 C), jongkok 64 u (1 C) | 45 |
 | Di arah mana pun (termasuk di belakang penjaga) | 40 u antar tepi badan (±0,6 C) | Langsung Suspicious |
@@ -308,7 +308,7 @@ Nilai awal (jarak dengar dalam jalur, bukan garis lurus) [USULAN Phase 2]:
 | Suara | Jarak | Tambahan meter penjaga per langkah |
 |---|---|---|
 | Langkah jongkok | 1 C (64 u) × kecepatan/70 | +10 |
-| Langkah jalan | 3,5 C (224 u) × kecepatan/130 | +20 |
+| Langkah jalan | 3,5 C (224 u) × √(kecepatan/130), supaya jalan pelan sambil berdiri tetap jelas lebih bising daripada jongkok | +20 |
 | Jalan sangat pelan (< 30% kecepatan jalan) | tidak ada langkah, senyap | 0 |
 | Langkah sprint | 8 C (512 u) | +60 |
 | Botol pecah | 10 C (640 u) | (2C) |
@@ -375,11 +375,12 @@ Stealth hanya adil kalau pemain bisa membaca apa yang diketahui penjaga.
 Mockup: `docs/mockups/mockup_v4_sheet.png` (frame game asli + overlay usulan, dibuat dengan `tools/render_mockup_v4.cjs`).
 - **Penjaga tanpa senter pemain (setelah playtest 2B, opsi A).** Penjaga membawa senter menyala, jadi ia tidak sepenuhnya gelap:
   - Kilau lampu senternya selalu terlihat selama ada di garis pandang pemain, lebih terang dan lebih besar kalau senter itu mengarah ke pemain.
-  - Dalam 4 C di garis pandang pemain, penjaga terlihat sebagai siluet gelap kebiruan (55%).
+  - Dalam 4 C di garis pandang pemain, penjaga terlihat sebagai siluet gelap kebiruan yang pekat (tidak tembus pandang). Siluet penuh sampai 70% jarak itu, lalu memudar sampai hilang di 4 C.
+  - Terang dan terlihatnya penjaga dihitung dari lima titik badannya (tengah dan empat di sekelilingnya), jadi ia masuk ke cahaya, dan muncul dari balik sudut, secara bertahap.
   - Di dalam cahaya pemain penjaga terlihat jelas. Di balik dinding hanya jejak kaki.
   - Penjaga digambar di atas fog. Seberapa terlihat ditentukan aturan di atas.
-- **Sorotan senter penjaga terlihat menembus fog**, selama lantai yang disinari berada di garis pandang pemain (tidak tembus dinding). Senter penjaga dan senter pemain digambar dengan cara yang sama: lantai yang disinari terlihat (masker cahaya, memudar ke ujung sorotan) dan diberi cahaya hangat lembut. Area yang pernah disinari senter penjaga di depan mata pemain ikut tercatat sebagai Explored. Ditambah jejak kaki (Bagian 3.5), ini alat utama untuk membaca posisi penjaga di gelap.
-- **Ikon di atas kepala penjaga**, tetap tampil walaupun penjaga ada di dalam fog:
+- **Sorotan senter penjaga terlihat menembus fog**, selama lantai yang disinari berada di garis pandang pemain (tidak tembus dinding). Senter penjaga dan senter pemain digambar dengan cara yang sama: lantai yang disinari terlihat (masker cahaya, memudar ke ujung sorotan) dan diberi cahaya hangat lembut. Senter penjaga tidak membuka peta: hanya cahaya pemain yang tercatat sebagai Explored. Ditambah jejak kaki (Bagian 3.5), ini alat utama untuk membaca posisi penjaga di gelap.
+- **Ikon di atas kepala penjaga.** Ikon mengikuti penjaga hanya selama pemain melihat penjaga, penjaga melihat pemain, atau penjaga sedang mengejar. Penjaga yang tidak terlihat hanya menampilkan ikonnya 1,5 detik di tempat ia berada saat statusnya berubah (pemain mendengar reaksinya), jadi ikon tidak melacak penjaga menembus dinding:
   - "?" kuning yang terisi sesuai meter (Suspicious / Investigating)
   - "!" merah (Pursuit)
   - "?" abu-abu (Search / Alert)
@@ -734,6 +735,11 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
     - ✔ Uji otomatis: `tools/ai_test.cjs` sekarang 13 skenario (ditambah: suara jalan terdengar, jongkok tidak, tembok menghalangi suara, sprint terdengar lebih jauh, stamina habis).
     - Belum: suara membuka pintu (belum ada pintu), barang jatuh (2C: botol).
   - Penyesuaian setelah playtest 2B: kecepatan diturunkan ±35%, joystick tetap analog, jongkok mengunci kecepatan + bersembunyi di balik barang, meter pendengaran, langkah penjaga dengan aturan yang sama, siluet dan kilau lampu penjaga, pose jongkok baru. Uji otomatis jadi 19 skenario (ditambah: satu langkah hanya menoleh, jalan sangat pelan senyap, sembunyi di balik peti, siluet dan kilau lampu).
+  - Penyesuaian setelah review 2B:
+    - Penjaga: visibilitas dari lima titik badan, siluet pekat yang memudar menurut jarak, ikon tidak lagi menembus dinding, senter penjaga tidak membuka peta, pudar dan kamera tidak bergantung frame rate.
+    - Joystick: zona mati 12%, ring pindah ke bawah jari kalau sentuhan dimulai di luar ring, sprint dari 1,45× ring (bertahan sampai 1,25×), lingkaran kecil di dalam ring menandai zona senyap (< 30% kecepatan jalan). Keyboard: tahan Z untuk jalan pelan.
+    - Stealth: senter pemain yang menyinari penjaga disadari dari arah mana pun, tepi sorotan penjaga mengisi meter lebih lambat, suara langkah jalan mengikuti akar kecepatan.
+    - Jangkauan kaki mengikuti panjang langkah (4.1b). Uji otomatis jadi 32 pemeriksaan dan memakai waktu game, bukan waktu nyata.
 - **2C: Sembunyi, pengalihan, tujuan**
   - Lemari (5.4) dan botol (6.1).
   - **Objektif minimal (dimajukan dari MVP):** kunci di 1 dari 3 titik acak (gudang NW, laundry, gudang SE), lalu keluar lewat pintu utama di ujung utara koridor. Mengambil kunci membuat checkpoint baru.

@@ -116,6 +116,31 @@
      "lowerLen": 12.26
     }
    },
+   "crouch": {
+    "torso": {
+     "key": "rig_P_torso_crouch",
+     "origin": [
+      0.6672,
+      0.48
+     ],
+     "size": [
+      33.82,
+      39.02
+     ]
+    },
+    "thigh": {
+     "key": "rig_P_thigh",
+     "origin": [
+      0.8646,
+      0.5
+     ],
+     "size": [
+      30.0,
+      8.12
+     ],
+     "knee": 4.06
+    }
+   },
    "hang": {
     "L": {
      "upper": {
@@ -348,6 +373,31 @@
      "lowerAngle": 1.415,
      "upperLen": 14.22,
      "lowerLen": 12.55
+    }
+   },
+   "crouch": {
+    "torso": {
+     "key": "rig_G_torso_crouch",
+     "origin": [
+      0.6424,
+      0.4977
+     ],
+     "size": [
+      25.93,
+      38.49
+     ]
+    },
+    "thigh": {
+     "key": "rig_G_thigh",
+     "origin": [
+      0.875,
+      0.5
+     ],
+     "size": [
+      30.0,
+      7.5
+     ],
+     "knee": 3.75
     }
    },
    "hang": {

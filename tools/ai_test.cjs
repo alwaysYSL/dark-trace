@@ -36,6 +36,7 @@ const server = http.createServer((req, res) => {
     g.reset();
     Object.assign(g, o.guard, { frozen: false, hold: !o.walk });
     if (o.state) g.enter(o.state);
+    s.camTarget.x = o.player.x; s.camTarget.y = o.player.y;
     s.cameras.main.centerOn(o.player.x, o.player.y);
     s.lastLight.x = NaN;               // force the light (and the flashlight samples) to rebuild
   }, o);
@@ -53,7 +54,9 @@ const server = http.createServer((req, res) => {
       await page.waitForTimeout(60);
     }
   };
-  const hold = async (keys, ms) => { for (const k of keys) await page.keyboard.down(k); await page.waitForTimeout(ms); for (const k of keys) await page.keyboard.up(k); };
+  /** Wait `ms` of game time: the game clock runs slower than the wall clock when the frame rate is low (headless). */
+  const wait = async (ms) => { const t0 = (await state()).clock; while ((await state()).clock - t0 < ms / 1000) await page.waitForTimeout(30); };
+  const hold = async (keys, ms) => { for (const k of keys) await page.keyboard.down(k); await wait(ms); for (const k of keys) await page.keyboard.up(k); };
 
   // 1. In the guard's beam, close: suspicious quickly, then pursuit (meter 150/s near, 60/s far)
   await setup({ flash: false, player: { x: 470, y: 300, face: Math.PI }, guard: { x: 330, y: 300, face: 0 } });
@@ -63,7 +66,7 @@ const server = http.createServer((req, res) => {
 
   // 2. In the dark, in the view cone but outside the beam, flashlight off, 150 u away: not seen
   await setup({ flash: false, player: { x: 440, y: 330, face: Math.PI }, guard: { x: 330, y: 430, face: 0 } });
-  await page.waitForTimeout(1500);
+  await wait(1500);
   r = await state();
   check('dark, outside the beam, 150 u: not noticed', r.state === 'patrol' && r.meter === 0, r);
 
@@ -94,6 +97,10 @@ const server = http.createServer((req, res) => {
   r = await waitFor(['search'], 5);
   check('lost sight: search', r.after !== null, r);
   await page.screenshot({ path: path.join(outDir, '15_search.png') });
+  const icon = () => page.evaluate(() => window.__controls.guardIcon && window.__controls.guardIcon.kind);
+  await wait(2000);
+  r = { state: (await state()).state, icon: await icon() };
+  check('... searching out of sight: no icon through the walls', r.state === 'search' && r.icon === null, r);
   r = await waitFor(['alert'], 16);
   check('... then alert', r.after !== null && r.after > 3, r);
 
@@ -113,7 +120,7 @@ const server = http.createServer((req, res) => {
   check('walk into a frozen guard: blocked', b.py - b.gy >= 41, b);
 
   // ---- Phase 2B: sound (path distance), crouch, sprint, stamina
-  const walk = async (o, keys, ms) => { await setup(o); await page.waitForTimeout(300); await hold(keys, ms); await page.waitForTimeout(400); return state(); };
+  const walk = async (o, keys, ms) => { await setup(o); await wait(300); await hold(keys, ms); await wait(400); return state(); };
   // guard in the living room facing east (the player is behind it, out of sight), player in the corridor
   const corridor = { flash: false, player: { x: 180, y: 430, face: -Math.PI / 2 }, guard: { x: 330, y: 300, face: 0 } };
 
@@ -121,7 +128,10 @@ const server = http.createServer((req, res) => {
   await setup(corridor);
   r = await page.evaluate(() => { const g = window.game.scene.getScene('Game').guard; g.hear({ x: 180, y: 430 }, 20, 200); return { state: g.state, meter: Math.round(g.meter) }; });
   check('one walking step heard: only a glance (still patrolling, meter 20)', r.state === 'patrol' && r.meter === 20, r);
-  r = await walk(corridor, ['KeyW'], 3000);
+  await setup(corridor); await wait(300);
+  await page.keyboard.down('KeyW');
+  r = await waitFor(['suspicious', 'investigating', 'pursuit'], 1.5);   // the first reaction: what comes later depends on where the walk ends
+  await page.keyboard.up('KeyW');
   check('walking ~200 u of path away: heard (suspicious / investigating)', ['suspicious', 'investigating'].includes(r.state), r);
 
   // 10. The same walk crouched (96 u): not heard
@@ -151,14 +161,14 @@ const server = http.createServer((req, res) => {
   // 14. A very slow walk (joystick pushed 25%) plants no steps: silent
   await setup(corridor);
   await page.evaluate(() => { window.__controls.joyY = -0.25; });
-  await page.waitForTimeout(1800);
+  await wait(1800);
   r = await page.evaluate(() => { const s = window.game.scene.getScene('Game'); window.__controls.joyY = 0; return { state: s.guard.state, rings: s.noiseRings.length, y: Math.round(s.player.y) }; });
   check('very slow walk: no footstep sounds, not heard', r.state === 'patrol' && r.rings === 0 && r.y < 425, r);
 
   // 15. Crouched behind a crate, in the guard's beam: hidden. Standing at the same spot: seen.
   const crate = { flash: false, player: { x: 650, y: 545, face: -Math.PI / 2 }, guard: { x: 650, y: 700, face: -Math.PI / 2 } };
   await setup({ ...crate, crouch: true });
-  await page.waitForTimeout(1500);
+  await wait(1500);
   r = await state();
   check('crouched behind a crate, in the beam: hidden', r.state === 'patrol' && r.meter === 0, r);
   await page.screenshot({ path: path.join(outDir, '19_cover.png') });
@@ -167,17 +177,45 @@ const server = http.createServer((req, res) => {
   check('standing at the same spot: seen', r.after !== null, r);
 
   // 16. Without the flashlight: a dark silhouette of the guard within 4 C in the line of sight, nothing further away
-  const sil = async (gy) => {
-    await setup({ flash: false, player: { x: 180, y: 640, face: Math.PI / 2 }, guard: { x: 180, y: gy, face: -Math.PI / 2 } });
+  const sil = async (gy, flash = false) => {
+    await setup({ flash, player: { x: 180, y: 640, face: flash ? -Math.PI / 2 : Math.PI / 2 }, guard: { x: 180, y: gy, face: -Math.PI / 2 } });
     await page.evaluate(() => { window.game.scene.getScene('Game').guard.frozen = true; });
-    await page.waitForTimeout(800);
-    return page.evaluate(() => { const s = window.game.scene.getScene('Game'); return { alpha: +s.guard.alpha.toFixed(2), glare: s.glare.visible }; });
+    await wait(800);
+    return page.evaluate(() => { const s = window.game.scene.getScene('Game'); return { alpha: +s.guard.alpha.toFixed(2), lit: +s.guardLit.toFixed(2), glare: s.glare.visible }; });
   };
   r = await sil(440);
-  check('guard 200 u away in the dark: silhouette (alpha ~0.55) and lamp', Math.abs(r.alpha - 0.55) < 0.08 && r.glare, r);
+  check('guard 200 u away in the dark: opaque silhouette and lamp', r.alpha > 0.8 && r.lit < 0.05 && r.glare, r);
   await page.screenshot({ path: path.join(outDir, '20_silhouette.png') });
+  r = await sil(378);
+  check('guard 262 u away: the silhouette is fading out', r.alpha > 0.03 && r.alpha < 0.5, r);
   r = await sil(240);
   check('guard 400 u away: no silhouette, lamp still seen', r.alpha < 0.05 && r.glare, r);
+  r = await sil(440, true);
+  check('guard 200 u away in the player\'s beam: fully lit', r.alpha > 0.95 && r.lit > 0.95, r);
+
+  // 17. The edge of the guard's beam fills the meter more slowly than its middle (check 1: under a second)
+  await setup({ flash: false, player: { x: 459, y: 354, face: Math.PI }, guard: { x: 330, y: 300, face: 0 } });
+  r = await waitFor(['pursuit'], 4);
+  check('at the edge of the guard beam (140 u): pursuit, but later than in the middle', r.after !== null && r.after > 0.8 && r.after < 2.2, r);
+
+  // 18. The player's flashlight on the guard's back: noticed
+  await setup({ flash: true, player: { x: 180, y: 640, face: -Math.PI / 2 }, guard: { x: 180, y: 440, face: -Math.PI / 2 } });
+  r = await waitFor(['suspicious', 'investigating', 'pursuit'], 3);
+  check('flashlight on the guard\'s back (200 u): noticed', r.after !== null, r);
+
+  // 19. Joystick: a touch far from the ring starts from zero (no sprint); a small push is inside the dead zone
+  await setup({ flash: false, player: { x: -200, y: 450, face: 0 }, guard: { x: 800, y: -100, face: 0 } });
+  const joy = () => page.evaluate(() => { const c = window.__controls; return { x: +c.joyX.toFixed(2), y: +c.joyY.toFixed(2), sprint: c.sprint }; });
+  await page.mouse.move(450, 300); await page.mouse.down();
+  const j0 = await joy();
+  await page.mouse.move(456, 300); const j1 = await joy();
+  await page.mouse.move(500, 300); const j2 = await joy();
+  await page.mouse.move(600, 300); const j3 = await joy();
+  await page.mouse.up();
+  check('touch far from the ring: starts at zero, no sprint', j0.x === 0 && j0.y === 0 && !j0.sprint, j0);
+  check('6 px push: inside the dead zone', j1.x === 0, j1);
+  check('50 px push: partial walk, no sprint', j2.x > 0.3 && j2.x < 0.6 && !j2.sprint, j2);
+  check('150 px push: sprint', j3.x === 1 && j3.sprint, j3);
 
   console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'no page errors');
   console.log(failed ? `${failed} check(s) failed` : 'all checks passed');

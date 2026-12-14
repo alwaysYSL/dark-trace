@@ -2,7 +2,6 @@ import * as Phaser from 'phaser';
 import { GameScene } from './scenes/GameScene';
 import { UIScene } from './scenes/UIScene';
 import { controls } from './controls';
-import { setCrouchStyle } from './rig';
 
 // Render at device resolution (capped at 2x) so the game stays sharp on phones.
 const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -23,4 +22,4 @@ window.addEventListener('resize', () => {
 });
 
 // for automated screenshots / debugging
-Object.assign(window as object, { game, __controls: controls, __rig: { setCrouchStyle } });
+Object.assign(window as object, { game, __controls: controls });
