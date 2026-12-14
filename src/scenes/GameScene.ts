@@ -5,8 +5,9 @@ import { advanceGait, newGait } from '../gait';
 import { Guard, GUARD, type Senses } from '../guard';
 import { NavGrid, type Vec } from '../nav';
 import { CharacterRig, THROW_RELEASE } from '../rig';
-import { Mission, MAX_BOTTLES, THROW_MAX, type Target, type Wardrobe } from '../mission';
-import { bounds, floorNoise, floorTile, keySpots, playerStart, props, rooms, RUG_NOISE, walls, type Rect } from '../level';
+import { setTextColor } from '../text';
+import { Mission, MAX_BOTTLES, THROW_MAX, type HideSpot, type Target } from '../mission';
+import { bounds, floorNoise, floorTile, keySpots, playerStart, props, rooms, RUG_NOISE, walls, type Prop, type Rect } from '../level';
 import {
   angleDiff, circlePolygon, conePolygon, hasLineOfSight, pointInPolygon, segmentHitsRect, segmentsFromRects, type Seg,
 } from '../visibility';
@@ -81,6 +82,8 @@ const FOOTPRINT_LIFE = 3.2;
 const THROW_TIME = 0.27;              // wind up 0.15 s + swing 0.12 s
 const BREAK_NOISE = { range: 640, amount: 80 };   // 10 C; loud enough to send the guard straight there
 const KEY_THROW = 260;                // keyboard (T): throw this far along the facing
+// hiding (GDD 5.4): the hiding place rocks a little when the player gets in or out (damped, rad)
+const WOBBLE = { wardrobe: 0.035, bed: 0.012, freq: 3.5, decay: 0.2, time: 0.8 };
 const OBJ_KEY = 'Cari kunci pintu keluar  0 / 1';
 const OBJ_EXIT = 'Keluar lewat pintu utama (ujung utara koridor)';
 const FOG_SCALE = 0.5;
@@ -140,7 +143,9 @@ export class GameScene extends Phaser.Scene {
   // Phase 2C
   private mission!: Mission;
   private target: Target | null = null;
-  private hiddenIn: Wardrobe | null = null;
+  private hiddenIn: HideSpot | null = null;
+  private propImgs = new Map<Prop, Phaser.GameObjects.Image[]>();   // sprite + drop shadow of each prop
+  private wobbles: { imgs: Phaser.GameObjects.Image[]; base: number; t: number; amp: number }[] = [];
   private throwT = -1;                   // progress of a throw 0..1, -1 = not throwing
   private throwTo: (Vec & { wall: boolean }) | null = null;
   private keyThrow = false;
@@ -168,9 +173,11 @@ export class GameScene extends Phaser.Scene {
     for (const p of props) {
       const src = this.textures.get(p.sprite).getSourceImage() as HTMLImageElement;
       const h = (p.w * src.height) / src.width;
-      if (!p.flat) this.add.image(p.x + 4, p.y + 5, p.sprite).setDisplaySize(p.w, h).setRotation(p.rot)
-        .setTint(0x000000).setTintMode(Phaser.TintModes.FILL).setAlpha(0.45).setDepth(D.prop - 1);
-      this.add.image(p.x, p.y, p.sprite).setDisplaySize(p.w, h).setRotation(p.rot).setDepth(p.flat ? D.prop - 2 : D.prop);
+      const imgs: Phaser.GameObjects.Image[] = [];
+      if (!p.flat) imgs.push(this.add.image(p.x + 4, p.y + 5, p.sprite).setDisplaySize(p.w, h).setRotation(p.rot)
+        .setTint(0x000000).setTintMode(Phaser.TintModes.FILL).setAlpha(0.45).setDepth(D.prop - 1));
+      imgs.push(this.add.image(p.x, p.y, p.sprite).setDisplaySize(p.w, h).setRotation(p.rot).setDepth(p.flat ? D.prop - 2 : D.prop));
+      this.propImgs.set(p, imgs);
       if (p.flat) {
         const sideways = Math.abs(Math.sin(p.rot)) > 0.7, rw = sideways ? h : p.w, rh = sideways ? p.w : h;
         this.rugs.push({ x: p.x - rw / 2, y: p.y - rh / 2, w: rw, h: rh });
@@ -187,8 +194,8 @@ export class GameScene extends Phaser.Scene {
     this.guard = new Guard(this.nav, this.segs);
 
     // characters: 2D rigs (src/rig.ts)
-    this.playerRig = new CharacterRig(this, 'P', D.player, { item: 'I1_flashlight', throwable: 'G1_glass_bottle' });
-    this.guardRig = new CharacterRig(this, 'G', D.guard, { item: 'I1_flashlight', radio: true });
+    this.playerRig = new CharacterRig(this, 'P', D.player, { item: 'I1_flashlight', throwable: 'G1_glass_bottle', rim: true });
+    this.guardRig = new CharacterRig(this, 'G', D.guard, { item: 'I1_flashlight', radio: true, rim: true });
     this.ghostRig = new CharacterRig(this, 'G', D.ghost, { item: 'I1_flashlight', radio: true });
     this.ghostRig.setShade(0);
     this.ghostRig.setAlpha(0);
@@ -312,6 +319,7 @@ export class GameScene extends Phaser.Scene {
     this.clock += dt;
     controls.clock = this.clock;
     this.updatePlayer(dt);
+    this.updateWobbles(dt);
     this.updateMission(dt);
     this.updateGuard(dt);
     this.separatePlayerFromGuard();
@@ -327,7 +335,7 @@ export class GameScene extends Phaser.Scene {
     const kx = (k.D.isDown || k.RIGHT.isDown ? 1 : 0) - (k.A.isDown || k.LEFT.isDown ? 1 : 0);
     const ky = (k.S.isDown || k.DOWN.isDown ? 1 : 0) - (k.W.isDown || k.UP.isDown ? 1 : 0);
     if (kx || ky) { const n = Math.hypot(kx, ky) / (k.Z.isDown ? SLOW_WALK : 1); mx = kx / n; my = ky / n; }
-    if (controls.hidden) { mx = 0; my = 0; }   // in a wardrobe: can only look around
+    if (controls.hidden) { mx = 0; my = 0; }   // hiding: can only look around
     const mag = Math.min(1, Math.hypot(mx, my));
     const p = this.player;
 
@@ -445,7 +453,7 @@ export class GameScene extends Phaser.Scene {
   /** GDD 5.3: lose health, get pushed away and a short time to escape. Health 0: back to the checkpoint. */
   private onCaught() {
     const p = this.player, g = this.guard;
-    if (this.hiddenIn) this.leaveWardrobe();   // pulled out of the wardrobe
+    if (this.hiddenIn) this.leaveHiding();   // pulled out of the wardrobe / from under the bed
     this.caughtCount++;
     controls.health = Math.max(0, controls.health - CATCH_DAMAGE);
     controls.caughtAt = this.clock;
@@ -486,10 +494,10 @@ export class GameScene extends Phaser.Scene {
     this.target = controls.hidden ? null : m.nearest(p.x, p.y, controls.bottles);
     const t = this.target;
     controls.interactLabel = controls.hidden ? 'KELUAR'
-      : !t ? '' : t.kind === 'wardrobe' ? 'SEMBUNYI' : t.kind === 'door' ? 'KABUR' : 'AMBIL';
+      : !t ? '' : t.kind === 'hide' ? 'SEMBUNYI' : t.kind === 'door' ? 'KABUR' : 'AMBIL';
     if (controls.interact) {
       controls.interact = false;
-      if (controls.hidden) this.leaveWardrobe();
+      if (controls.hidden) this.leaveHiding();
       else if (t?.kind === 'key') {
         m.take(t);
         controls.hasKey = true;
@@ -501,7 +509,7 @@ export class GameScene extends Phaser.Scene {
         m.take(t);
         controls.bottles = Math.min(MAX_BOTTLES, controls.bottles + 1);
         this.say('Botol kaca +1');
-      } else if (t?.kind === 'wardrobe') this.enterWardrobe(t.w);
+      } else if (t?.kind === 'hide') this.enterHiding(t.w);
       else if (t?.kind === 'door') {
         if (controls.hasKey) controls.won = { time: this.clock, caught: this.caughtCount };
         else this.say('Pintu terkunci. Cari kuncinya dulu.');
@@ -539,10 +547,10 @@ export class GameScene extends Phaser.Scene {
   }
 
   /**
-   * Hide in a wardrobe (GDD 5.4). The flashlight goes off and the player only sees the near radius in
-   * front of the door. A guard that sees the player get in comes and pulls them out.
+   * Hide in a wardrobe or under a bed (GDD 5.4). The flashlight goes off and the player only sees the near
+   * radius in front of the hiding place. A guard that sees the player get in comes and pulls them out.
    */
-  private enterWardrobe(w: Wardrobe) {
+  private enterHiding(w: HideSpot) {
     const p = this.player, g = this.guard;
     const spotted = (g.perception.sees && g.meter >= GUARD.suspicious) || (g.state === 'pursuit' && g.perception.sees);
     this.hiddenIn = w;
@@ -550,12 +558,31 @@ export class GameScene extends Phaser.Scene {
     Object.assign(p, { x: w.front.x, y: w.front.y, vx: 0, vy: 0, kx: 0, ky: 0, face: Math.atan2(w.out.y, w.out.x) });
     this.throwT = -1; this.throwTo = null;
     if (spotted) g.knowHidden(w.front);
-    this.say(spotted ? 'Penjaga melihatmu masuk!' : 'Bersembunyi di lemari');
+    this.wobble(w);
+    this.say(spotted ? 'Penjaga melihatmu masuk!' : w.kind === 'bed' ? 'Bersembunyi di bawah ranjang' : 'Bersembunyi di lemari');
   }
 
-  private leaveWardrobe() {
+  private leaveHiding() {
+    if (this.hiddenIn) this.wobble(this.hiddenIn);
     this.hiddenIn = null;
     controls.hidden = false;
+  }
+
+  /** The wardrobe (or, less, the bed) rocks a little when the player gets in or out. */
+  private wobble(w: HideSpot) {
+    const imgs = this.propImgs.get(w.prop);
+    if (!imgs) return;
+    this.wobbles = this.wobbles.filter((o) => o.imgs !== imgs);
+    this.wobbles.push({ imgs, base: w.prop.rot, t: 0, amp: w.kind === 'bed' ? WOBBLE.bed : WOBBLE.wardrobe });
+  }
+
+  private updateWobbles(dt: number) {
+    for (const o of this.wobbles) {
+      o.t += dt;
+      const a = o.t >= WOBBLE.time ? 0 : o.amp * Math.sin(o.t * Math.PI * 2 * WOBBLE.freq) * Math.exp(-o.t / WOBBLE.decay);
+      for (const im of o.imgs) im.setRotation(o.base + a);
+    }
+    this.wobbles = this.wobbles.filter((o) => o.t < WOBBLE.time);
   }
 
   /** Footstep loudness factor of the floor under (x, y): rugs and carpet are quieter, tiles louder. */
@@ -735,7 +762,7 @@ export class GameScene extends Phaser.Scene {
     const p = this.player, g = this.guard;
     this.playerRig.update(p.x, p.y, p.face, { gait: p.gait, flashlightUp: controls.flashlight, moveDir: p.moveDir, dt, crouch: controls.crouch,
       run: (Math.hypot(p.vx, p.vy) - WALK_SPEED) / (SPRINT_SPEED - WALK_SPEED), throw: this.throwT >= 0 ? this.throwT : undefined });
-    // blink while the player can't be caught again; not drawn while hiding in a wardrobe
+    // blink while the player can't be caught again; not drawn while hiding
     this.playerRig.setAlpha(controls.hidden ? 0 : p.immune > 0 && Math.sin(this.clock * 30) > 0 ? 0.55 : 1);
     this.guardRig.update(g.x, g.y, g.face, { gait: g.gait, flashlightUp: true, dt,
       run: (g.speed - GUARD.speed.investigate) / (GUARD.speed.pursuit - GUARD.speed.investigate) });
@@ -775,8 +802,8 @@ export class GameScene extends Phaser.Scene {
       gr.arc(x, y, 18, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, ic.fill));
       gr.strokePath();
     }
+    setTextColor(this.iconText, ic.kind === '!' ? '#d04a3f' : ic.kind === 'search' ? '#9a978f' : '#c9a14a');
     this.iconText.setPosition(x, y + 1).setText(ic.kind === '!' ? '!' : '?')
-      .setColor(ic.kind === '!' ? '#d04a3f' : ic.kind === 'search' ? '#9a978f' : '#c9a14a')
       .setAlpha((ic.kind === '?' ? 0.45 + 0.55 * ic.fill : 1) * al);
   }
 

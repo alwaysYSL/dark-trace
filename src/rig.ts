@@ -132,6 +132,12 @@ const CROUCH = {
   gaitAmp: 0.5,                // gait amplitude at full crouch speed (crouch speed / walking speed): full knee movement from here
 };
 const CROUCH_TIME = 0.15;            // s to crouch / stand up
+// Front highlight while the flashlight is held up: light spilling back from the lamp and the lit floor ahead
+// catches the hands on the grip, the front of the shoulders and of the hair. Each lit part gets a copy of its
+// sprite filled with a warm gradient, brightest at its front end (built once). Normal blending, so it
+// batches with the rest of the rig. It is not tinted, so it also shows on the guard's dark silhouette.
+const RIM_ALPHA = { torso: 0.45, head: 0.35, hand: 0.55 };
+const RIM_DEPTH = { torso: 7, head: 5, hand: 9 };      // world units from the front end to where the light is gone
 const CROUCH_SHADOW = 0.85;          // shadow size while crouched
 
 export class CharacterRig {
@@ -165,11 +171,13 @@ export class CharacterRig {
   lamp: Vec | null = null;
   private bottle: Phaser.GameObjects.Image | null = null;
   private throwing = false;
+  /** front highlights: each follows its part, scaled by how far the flashlight is raised */
+  private rims: { src: Phaser.GameObjects.Image; rim: Phaser.GameObjects.Image; k: number }[] = [];
   /** how far each arm is moved out from its measured joint so it lines up with the shoulder tip (signed, local y) */
   private hangOut: Record<'L' | 'R', number>;
   private armOut: Record<'L' | 'R', number>;
 
-  constructor(scene: Phaser.Scene, id: CharacterId, depth: number, opts: { item?: string; radio?: boolean; throwable?: string } = {}) {
+  constructor(scene: Phaser.Scene, id: CharacterId, depth: number, opts: { item?: string; radio?: boolean; throwable?: string; rim?: boolean } = {}) {
     this.d = data.characters[id];
     this.seed = id === 'G' ? 1.7 : 0;   // so two characters do not breathe in step
     const torso = this.d.parts.torso;
@@ -211,6 +219,53 @@ export class CharacterRig {
         .setDisplaySize(BOTTLE_LEN, (BOTTLE_LEN * src.height) / src.width).setDepth(depth + 4.5 * 0.01).setVisible(false);
       this.images.push(this.bottle);
     }
+    if (opts.rim) {
+      // the front of the torso and the head is +x in their sprites; a forearm's front is its hand end
+      const add = (src: Phaser.GameObjects.Image, part: PartImg, dir: number, kind: keyof typeof RIM_ALPHA) => {
+        const key = CharacterRig.rimTexture(scene, part, dir, RIM_DEPTH[kind]), k = RIM_ALPHA[kind];
+        const rim = scene.add.image(0, 0, key).setOrigin(part.origin[0], part.origin[1]).setDisplaySize(part.size[0], part.size[1])
+          .setDepth(src.depth + 0.004).setVisible(false);
+        this.rims.push({ src, rim, k });
+      };
+      add(this.torso, this.d.parts.torso, 0, 'torso');
+      add(this.torsoCrouch, this.d.crouch.torso, 0, 'torso');
+      add(this.head, this.d.parts.head, 0, 'head');
+      for (const side of ['L', 'R'] as const) add(this.arm[side].lo, this.d.arms[side].lower, this.d.arms[side].lowerAngle, 'hand');
+    }
+  }
+
+  /**
+   * Warm wash over the front of a part sprite (the side facing `dir`, texture space): the sprite's own
+   * shape filled with a gradient that is brightest at its front end and gone `depth` world units back.
+   */
+  private static rimTexture(scene: Phaser.Scene, part: PartImg, dir: number, depth: number): string {
+    const key = `${part.key}_rim`;
+    if (scene.textures.exists(key)) return key;
+    const img = scene.textures.get(part.key).getSourceImage() as HTMLImageElement;
+    const w = img.width, h = img.height, px = w / part.size[0], c = Math.cos(dir), s = Math.sin(dir);
+    const out = scene.textures.createCanvas(key, w, h)!, oc = out.getContext();
+    // front end: the corner of the (trimmed) sprite furthest along dir
+    const front = Math.max(...[[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => x * c + y * s));
+    const back = front - depth * px, cx = w / 2, cy = h / 2, mid = cx * c + cy * s;
+    const g = oc.createLinearGradient(cx + c * (back - mid), cy + s * (back - mid), cx + c * (front - mid), cy + s * (front - mid));
+    g.addColorStop(0, 'rgba(255,220,170,0)'); g.addColorStop(0.6, 'rgba(255,220,170,0.45)'); g.addColorStop(1, 'rgba(255,224,178,1)');
+    oc.drawImage(img, 0, 0);
+    oc.globalCompositeOperation = 'source-in';
+    oc.fillStyle = g; oc.fillRect(0, 0, w, h);
+    out.refresh();
+    return key;
+  }
+
+  /** Front highlights follow their parts; they show while the flashlight is up (grip cross-fade). */
+  private syncRims() {
+    if (!this.rims.length) return;
+    const grip = clamp((this.raise - 0.25) / 0.5, 0, 1);
+    for (const { src, rim, k } of this.rims) {
+      const a = src.visible ? src.alpha * k * grip : 0;
+      rim.setVisible(a > 0.01);
+      if (a <= 0.01) continue;
+      rim.setPosition(src.x, src.y).setRotation(src.rotation).setDisplaySize(src.displayWidth, src.displayHeight).setAlpha(a);
+    }
   }
 
   /** Soft round contact shadow, shared by all characters. */
@@ -232,6 +287,7 @@ export class CharacterRig {
     for (const im of this.images) im.setAlpha(a);
     this.shadow.setAlpha(0.42 * a);
     this.applyArmAlpha();
+    this.syncRims();
   }
 
   /** Cross-fade between the two arm sets while the flashlight is raised or lowered, and into the crouch sprites. */
@@ -421,6 +477,7 @@ export class CharacterRig {
     const hp = this.d.parts.head.pos;
     placeBody(this.head, { x: hp[0] + C.headLean * ck + RUN_HEAD * run, y: hp[1] }, face + sway * 0.4 + HEAD_LOOK * Math.sin(t * 0.7) * idle - bodyRot);
     this.head.setDisplaySize(hs[0] * hk, hs[1] * hk);
+    this.syncRims();
   }
 
   /**

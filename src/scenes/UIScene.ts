@@ -1,6 +1,7 @@
 import * as Phaser from 'phaser';
 import { controls } from '../controls';
 import { SILENT_AMP } from '../gait';
+import { setTextColor } from '../text';
 
 // HUD layout in reference pixels (1280x720, mockup v3 with HUD x1.25), scaled by screen height.
 const REF_H = 720;
@@ -17,6 +18,7 @@ const AIM_R = 110;         // LEMPAR drag distance for the longest throw
 const TEXT = '#d8d4c8';
 const HUD = 1.25;          // HUD scale (mockup v3)
 const ICON_COL = { '?': 0xc9a14a, '!': 0xb5473f, search: 0x9a978f } as const;
+const HIDE_FADE = 0.25;    // s: the hiding vignette fades in / out
 
 export class UIScene extends Phaser.Scene {
   private u = 1;
@@ -46,6 +48,9 @@ export class UIScene extends Phaser.Scene {
   private objectiveBg!: Phaser.GameObjects.Graphics;
   private seenText!: Phaser.GameObjects.Text;
   private seenEdge!: Phaser.GameObjects.Graphics;
+  private hideVignette!: Phaser.GameObjects.Image;
+  private hideK = 0;
+  private fpsT = 0;                // the FPS label is refreshed twice a second (each change re-uploads its texture)
   private hud!: Phaser.GameObjects.Graphics;
   private healthLabel!: Phaser.GameObjects.Text;
   private edgeIcon!: Phaser.GameObjects.Graphics;
@@ -59,6 +64,7 @@ export class UIScene extends Phaser.Scene {
 
   create() {
     this.input.addPointer(2);
+    this.hideVignette = this.add.image(0, 0, this.makeVignetteTexture()).setOrigin(0).setVisible(false);
     this.seenEdge = this.add.graphics();
     this.joyRing = this.add.graphics();
     this.objectiveBg = this.add.graphics();
@@ -257,8 +263,8 @@ export class UIScene extends Phaser.Scene {
       g.arc(cx, cy, r + 4 * u, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, ic.fill));
       g.strokePath();
     }
-    this.edgeText.setVisible(true).setPosition(cx, cy + 1).setText(ic.kind === '!' ? '!' : '?')
-      .setColor('#' + col.toString(16).padStart(6, '0'));
+    setTextColor(this.edgeText, '#' + col.toString(16).padStart(6, '0'));
+    this.edgeText.setVisible(true).setPosition(cx, cy + 1).setText(ic.kind === '!' ? '!' : '?');
   }
 
   /** Interact and LEMPAR buttons, the aim drag, the quick slots (bottles, key). Local units, containers scaled by u. */
@@ -278,7 +284,7 @@ export class UIScene extends Phaser.Scene {
       g.beginPath(); g.moveTo(-14, -24); g.lineTo(-14, -2); g.lineTo(-10, 8); g.lineTo(10, 8); g.lineTo(14, -6); g.lineTo(14, -16); g.strokePath();
       g.lineBetween(-5, -30, -5, -6); g.lineBetween(4, -28, 4, -6);
     }
-    (this.actBtn.getByName('label') as Phaser.GameObjects.Text).setText(label || 'AKSI').setColor(on ? '#5f93a8' : TEXT).setAlpha(on ? 1 : 0.4);
+    setTextColor(this.actBtn.getByName('label') as Phaser.GameObjects.Text, on ? '#5f93a8' : TEXT).setText(label || 'AKSI').setAlpha(on ? 1 : 0.4);
 
     const has = controls.bottles > 0 && !controls.hidden, aiming = this.aimPointer !== null, sound = 0xc9a14a;
     const t = this.throwG.clear();
@@ -287,7 +293,7 @@ export class UIScene extends Phaser.Scene {
     const ic = aiming ? sound : 0xd8d4c8, ia = has ? 1 : 0.35;
     for (let i = 0; i < 6; i++) { const a = Math.PI * (1.15 + i * 0.13); t.fillStyle(ic, ia).fillCircle(Math.cos(a) * 16 + 2, Math.sin(a) * 16 - 2, 1.8); }
     t.fillStyle(ic, ia).fillRect(-16, -8, 7, 13).fillRect(-14.5, -13, 4, 5);
-    (this.throwBtn.getByName('label') as Phaser.GameObjects.Text).setAlpha(has ? 1 : 0.4).setColor(aiming ? '#c9a14a' : TEXT);
+    setTextColor(this.throwBtn.getByName('label') as Phaser.GameObjects.Text, aiming ? '#c9a14a' : TEXT).setAlpha(has ? 1 : 0.4);
     const sg = this.slotG.clear();
     if (aiming) {
       const a = controls.aim, col = a.cancel ? 0x9a978f : sound;
@@ -335,8 +341,24 @@ export class UIScene extends Phaser.Scene {
     this.winBox.add([bg, title, stats, again]).setVisible(true).setDepth(100);
   }
 
-  update() {
-    const u = this.u;
+  /** Dark edges while hiding: an elliptical gradient, stretched over the whole screen. */
+  private makeVignetteTexture() {
+    const key = 'hideVignette', w = 320, h = 180;
+    if (this.textures.exists(key)) return key;
+    const t = this.textures.createCanvas(key, w, h)!, ctx = t.getContext();
+    ctx.setTransform(1, 0, 0, h / w, 0, 0);   // circle gradient squashed into an ellipse that fits the screen
+    const g = ctx.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w * 0.62);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(0.45, 'rgba(0,0,0,0.05)');
+    g.addColorStop(0.75, 'rgba(0,0,0,0.45)'); g.addColorStop(1, 'rgba(0,0,0,0.8)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, w);
+    t.refresh();
+    return key;
+  }
+
+  update(_time: number, deltaMs: number) {
+    const u = this.u, dt = Math.min(deltaMs / 1000, 0.05);
+    if (this.fpsT <= 0) { this.fps.setText(`${Math.round(this.game.loop.actualFps)} FPS`); this.fpsT = 0.5; }
+    this.fpsT -= dt;
     const active = this.joyPointer !== null;
     this.joyRing.clear()
       .lineStyle(3 * u, 0xd8d4c8, active ? 0.5 : 0.3).strokeCircle(this.joyBase.x, this.joyBase.y, JOY_R * u)
@@ -409,10 +431,10 @@ export class UIScene extends Phaser.Scene {
     const sv = controls.stamina / 100;
     if (sv > 0.01) hb.fillStyle(0x6e9a8f, controls.exhausted ? 0.45 : 1).fillRoundedRect(30 * k, 72 * k, 176 * k * sv, 8 * k, Math.min(4 * k, 88 * k * sv));
 
-    // hiding in a wardrobe: dark edges, like looking out through the gap of the door
-    if (controls.hidden) {
-      for (let i = 0; i < 6; i++) this.seenEdge.lineStyle(40 * u, 0x000000, 0.16).strokeRect(i * 18 * u, i * 18 * u, W - i * 36 * u, H - i * 36 * u);
-    }
+    // hiding: soft dark edges (one smooth gradient, so there are no bands), fading in and out
+    const hk = Phaser.Math.Clamp(this.hideK + (controls.hidden ? 1 : -1) * (dt / HIDE_FADE), 0, 1);
+    this.hideK = hk;
+    this.hideVignette.setVisible(hk > 0).setAlpha(hk).setDisplaySize(W, H);
     if (controls.objective !== this.shownObjective) {
       this.shownObjective = controls.objective;
       this.objective.setText(controls.objective);
@@ -422,6 +444,5 @@ export class UIScene extends Phaser.Scene {
     if (controls.won && !this.winBox.visible) this.showWin();
 
     this.drawEdgeIcon();
-    this.fps.setText(`${Math.round(this.game.loop.actualFps)} FPS`);
   }
 }
