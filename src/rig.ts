@@ -3,11 +3,11 @@
 // Part data comes from tools/process_rig.py (assets/rig/rig.json).
 import * as Phaser from 'phaser';
 import rigData from '../assets/rig/rig.json';
-import { type Gait } from './gait';
+import { FOOT_SPREAD, footForward, type Gait } from './gait';
 
 type PartImg = { key: string; origin: number[]; size: number[] };
 type ArmData = { upper: PartImg; lower: PartImg; shoulder: number[]; upperAngle: number; lowerAngle: number; upperLen: number; lowerLen: number };
-type HangData = { upper: PartImg; lower: PartImg; hand: PartImg; shoulder: number[]; elbow: number[]; wrist: number[] };
+type HangData = { upper: PartImg; lower: PartImg; hand: PartImg; shoulder: number[]; edge: number[]; slant: number; reach: number; cuff: number };
 type CharData = {
   parts: { torso: PartImg & { pos: number[] }; head: PartImg & { pos: number[] } };
   arms: { L: ArmData; R: ArmData };
@@ -19,35 +19,67 @@ const data = rigData as unknown as { pxPerUnit: number; characters: Record<'P' |
 export type CharacterId = 'P' | 'G';
 export type Vec = { x: number; y: number };
 
-// ---- pose tuning (world units) ----
+// ---- pose tuning (world units, radians, seconds) ----
 const HIP = { x: -3, y: 6.5 };       // hip joint, y mirrored per side
-const FOOT_SWING = 21;               // matches the step length in gait.ts
-const FOOT_SPREAD = 7.5;
-// empty hands: hanging arm (upper arm, forearm, cuff + fist). At rest it matches the relaxed pose.
-const HANG_FWD = 5;                  // wrist moves this far forward at the front of the swing
-const HANG_BACK = 3.8;               // ... and this far back at the back of the swing
-const HANG_IN = 1.2;                 // wrist moves slightly in toward the body when it swings forward
-const HANG_ELBOW_FOLLOW = 0.45;      // the elbow moves this fraction of the wrist offset
-// At the ends of the swing the hand rises toward the camera, so from above it looks bigger
-// (like the hands holding the flashlight). Height ~ 1 - cos(angle), i.e. ~ swing^2.
-// Base size of the hanging fist. The relaxed reference draws it at ~7% of the torso width; a real
-// fist seen from above is ~9 cm deep (hand breadth) vs ~48 cm shoulders, i.e. ~17%, and the
-// flashlight-grip hands are already ~7 units. 1.0 = relaxed-pose size.
-const HAND_SIZE = 1.4;
-const HAND_LIFT_FWD = 0.24;          // hand scale +24% at the front of the swing
-const HAND_LIFT_BACK = 0.1;          // +10% at the back (the hand rises less behind the body)
-const FOREARM_LIFT = 0.45;           // forearm widens by this fraction of the hand lift (wrist end rises)
-// two-handed flashlight grip in front of the chest (like the original sprite)
-const GRIP_R = { x: 23, y: 3 };
-const GRIP_L = { x: 21.5, y: -2.5 };
-const SWAY = 0.06;
+// walking: the upper body counter-rotates, shifts over the planted foot and bobs
+const SWAY = 0.11;                   // shoulder counter-rotation at the ends of a step
+const LEAN = 1.2;                    // sideways shift of the upper body toward the planted foot
+const BOB = 0.015;                   // torso/head scale pulse, biggest when the body is over the planted foot
+const GRIP_BOB = 0.8;                // the flashlight grip moves this far forward/back with each step
+const BOOT_TURN = 0.5;               // boots turn this far toward the travel direction when moving diagonally
+const STRAFE_REACH = 0.4;            // foot reach when moving sideways, as a fraction of the forward reach
+// standing: breathing, small head movement, slow weight shift
+const BREATH = 0.015;                // torso scale change over a breath
+const BREATH_RATE = 1.6;             // rad/s (~4 s per breath)
+const BREATH_ARM = 0.3;              // hanging arms move out this far when breathing in
+const HEAD_LOOK = 0.03;              // idle head rotation
+const IDLE_SHIFT = 0.7;              // idle sideways weight shift
+// turning: the head (and the flashlight aim) follows the facing directly, the torso lags, the legs lag more
+const TORSO_MAX = 0.35;              // largest angle between the torso and the facing
+const TORSO_TAU = 0.1;
+const LEG_DEADZONE = 0.45;           // standing: the feet stay planted while the facing is within this angle
+const LEG_MAX = 0.75;                // largest angle between the legs and the facing
+const LEG_TAU = 0.12;
+const TURN_STEP = 2.5;               // foot shuffle distance when turning on the spot
+const TURN_STEP_RATE = 6;            // shuffle phase per radian turned (one step per ~0.5 rad)
+// empty hands: shoulder cap, sleeve and hand (cuff + fist). From above, a hanging arm is mostly under its own
+// shoulder: the cap stays put, and the sleeve and hand slide out from under its front edge as the arm swings
+// forward and back under it as the arm swings back. Nothing is stretched. The sprites are already sized
+// against the flashlight-grip arm by tools/process_rig.py.
+const HANG_REST = 0.8;               // sleeve showing between the cap and the cuff at rest
+const HANG_FWD = 5;                  // the hand moves this far forward at the front of the swing
+const HANG_BACK = 2.5;               // ... and this far back at the back of the swing (the cuff goes under the cap)
+const HANG_COVER = 1;                // sleeve and hand are cut off this far behind the cap's front edge (behind its rounded corner)
+// At the ends of the swing the hand rises toward the camera, so from above it looks a little bigger.
+// Height ~ 1 - cos(angle), i.e. ~ swing^2.
+const HAND_LIFT_FWD = 0.12;          // hand scale +12% at the front of the swing
+const HAND_LIFT_BACK = 0.05;         // +5% at the back (the hand rises less behind the body)
+// two-handed flashlight grip in front of the chest, clear of the chin
+const GRIP_R = { x: 25.5, y: 3 };
+const GRIP_L = { x: 24, y: -2.5 };
+const ARM_EXTEND = 1.2;              // the upper arm may draw up to this much longer to reach the grip
+const HELD_FWD = 2.5;                // the held item sits this far ahead of the hand so it is not covered
+const RAISE_TIME = 0.18;             // time to raise/lower the flashlight
+// The torso layer comes from the arms-out pose, so its shoulder caps are wider than the arms drawn
+// for the other poses. The arms are moved sideways until their outer edge lines up with the shoulder
+// tip, so the outline runs from the shoulder into the arm without a bump.
+const HANG_FLUSH = 0.9;              // hanging arm: its outer edge covers the shoulder tip by this much
+const GRIP_FLUSH = -1.2;             // grip arm (drawn under the torso): its outer edge stops this far inside the tip
+
+const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+const clamp = Phaser.Math.Clamp;
+type Place = (im: Phaser.GameObjects.Image, p: Vec, localRot: number) => void;
 
 export type Pose = {
   gait: Gait;
-  /** true: right hand holds the flashlight forward; false: lowered at the side */
+  /** true: both hands hold the flashlight forward; false: empty hands at the sides */
   flashlightUp: boolean;
-  /** optional override for the left hand target (local space) */
+  /** optional override for the left hand target (local space of the facing) */
   leftHand?: Vec;
+  /** world direction of travel; defaults to the facing. Legs step along it (strafing, walking backward). */
+  moveDir?: number;
+  /** frame time in seconds. Omitted or 0: no easing, the rig snaps to the pose (previews, first frame). */
+  dt?: number;
 };
 
 export class CharacterRig {
@@ -61,9 +93,38 @@ export class CharacterRig {
   private hang: Record<'L' | 'R', { up: Phaser.GameObjects.Image; lo: Phaser.GameObjects.Image; hand: Phaser.GameObjects.Image }>;
   private radio: Phaser.GameObjects.Image | null = null;
   private d: CharData;
+  /** animation clock (advanced by Pose.dt); drives breathing and other idle motion */
+  time = 0;
+  private seed: number;
+  private ready = false;
+  private alpha = 1;
+  private legRot = 0;
+  private torsoRot = 0;
+  private turnPhase = 0;
+  private turnAmp = 0;
+  private raise = 1;                 // 0 = empty hands at the sides, 1 = flashlight grip
+  /** how far each arm is moved out from its measured joint so it lines up with the shoulder tip (signed, local y) */
+  private hangOut: Record<'L' | 'R', number>;
+  private armOut: Record<'L' | 'R', number>;
 
   constructor(scene: Phaser.Scene, id: CharacterId, depth: number, opts: { item?: string; radio?: boolean } = {}) {
     this.d = data.characters[id];
+    this.seed = id === 'G' ? 1.7 : 0;   // so two characters do not breathe in step
+    const torso = this.d.parts.torso;
+    const out = (side: 'L' | 'R', hang: boolean) => {
+      const sgn = side === 'L' ? -1 : 1;
+      const tip = torso.size[1] * (side === 'L' ? torso.origin[1] : 1 - torso.origin[1]);   // shoulder tip, distance from the centre line
+      if (hang) {
+        const u = this.d.hang[side].upper;
+        const edge = Math.abs(this.d.hang[side].shoulder[1]) + u.size[1] * (side === 'L' ? u.origin[1] : 1 - u.origin[1]);
+        return sgn * (tip + HANG_FLUSH - edge);
+      }
+      // grip arm: it points forward and in, so its outer edge at the shoulder is ~0.93 of its half width out
+      const a = this.d.arms[side];
+      return sgn * Math.max(0, tip + GRIP_FLUSH - (Math.abs(a.shoulder[1]) + a.upper.size[0] * 0.5 * 0.93));
+    };
+    this.hangOut = { L: out('L', true), R: out('R', true) };
+    this.armOut = { L: out('L', false), R: out('R', false) };
     const img = (p: PartImg, z: number) => {
       const im = scene.add.image(0, 0, p.key).setOrigin(p.origin[0], p.origin[1]).setDisplaySize(p.size[0], p.size[1]).setDepth(depth + z * 0.01);
       this.images.push(im);
@@ -77,7 +138,7 @@ export class CharacterRig {
       R: { lo: img(this.d.arms.R.lower, 4), up: img(this.d.arms.R.upper, 5), d: this.d.arms.R },
     };
     this.torso = img(this.d.parts.torso, 6);
-    const hangImgs = (h: HangData) => ({ up: img(h.upper, 6.3), lo: img(h.lower, 6.5), hand: img(h.hand, 6.7) });
+    const hangImgs = (h: HangData) => ({ lo: img(h.lower, 6.3), hand: img(h.hand, 6.5), up: img(h.upper, 6.7) });
     this.hang = { L: hangImgs(this.d.hang.L), R: hangImgs(this.d.hang.R) };
     if (opts.radio) this.radio = img(data.items.I3_radio, 7);
     this.head = img(this.d.parts.head, 8);
@@ -95,108 +156,166 @@ export class CharacterRig {
   }
 
   setAlpha(a: number) {
+    this.alpha = a;
     for (const im of this.images) im.setAlpha(a);
     this.shadow.setAlpha(0.42 * a);
+    this.applyArmAlpha();
+  }
+
+  /** Cross-fade between the two arm sets while the flashlight is raised or lowered. */
+  private applyArmAlpha() {
+    const grip = clamp((this.raise - 0.25) / 0.5, 0, 1);
+    for (const side of ['L', 'R'] as const) {
+      const a = this.arm[side], h = this.hang[side];
+      for (const im of [a.up, a.lo]) im.setVisible(grip > 0).setAlpha(this.alpha * grip);
+      for (const im of [h.up, h.lo, h.hand]) im.setVisible(grip < 1).setAlpha(this.alpha * (1 - grip));
+    }
+    if (this.held) this.held.setVisible(grip > 0).setAlpha(this.alpha * grip);
+  }
+
+  /**
+   * Turning. The legs stay planted while the facing is inside a dead zone (standing) and are dragged
+   * along beyond it; the torso sits between the legs and the facing. Walking closes the dead zone.
+   */
+  private turnBody(face: number, dt: number, idle: number) {
+    if (!this.ready || dt <= 0) { this.legRot = this.torsoRot = face; this.turnAmp = 0; return; }
+    const dz = LEG_DEADZONE * idle;
+    let d = wrap(face - this.legRot);
+    let turn = (d - clamp(d, -dz, dz)) * (1 - Math.exp(-dt / LEG_TAU));
+    d -= turn;
+    if (Math.abs(d) > LEG_MAX) turn += d - Math.sign(d) * LEG_MAX;
+    this.legRot = wrap(this.legRot + turn);
+    // turning on the spot: the feet shuffle instead of sliding round
+    this.turnPhase += Math.abs(turn) * TURN_STEP_RATE;
+    const stepping = Math.abs(turn) / dt > 0.5 ? idle : 0;
+    this.turnAmp += (stepping - this.turnAmp) * (1 - Math.exp(-dt / 0.1));
+    const want = face - clamp(0.5 * wrap(face - this.legRot), -TORSO_MAX, TORSO_MAX);
+    this.torsoRot = wrap(this.torsoRot + wrap(want - this.torsoRot) * (1 - Math.exp(-dt / TORSO_TAU)));
+    const off = wrap(face - this.torsoRot);
+    if (Math.abs(off) > TORSO_MAX) this.torsoRot = wrap(face - Math.sign(off) * TORSO_MAX);
   }
 
   update(x: number, y: number, face: number, pose: Pose) {
-    const g = pose.gait, ph = Math.sin(g.phase), amp = g.amp;
-    const sway = ph * SWAY * amp;
-    const legRot = face, bodyRot = face + sway;
-    const toWorld = (p: Vec, rot: number) => {
+    const g = pose.gait, amp = clamp(g.amp, 0, 1), idle = 1 - amp, dt = pose.dt ?? 0;
+    const ph = Math.sin(g.phase), ph2 = Math.cos(2 * g.phase);   // ph2 = 1 when the body is over the planted foot
+    this.time += dt;
+    const t = this.time + this.seed;
+    const breath = Math.sin(t * BREATH_RATE) * idle;
+
+    this.turnBody(face, dt, idle);
+    const up = pose.flashlightUp;
+    this.raise = this.ready && dt > 0 ? clamp(this.raise + (up ? 1 : -1) * dt / RAISE_TIME, 0, 1) : up ? 1 : 0;
+    this.ready = true;
+
+    const frame = (ox: number, oy: number, rot: number): Place => {
       const c = Math.cos(rot), s = Math.sin(rot);
-      return { x: x + p.x * c - p.y * s, y: y + p.x * s + p.y * c };
+      return (im, p, localRot) => im.setPosition(ox + p.x * c - p.y * s, oy + p.x * s + p.y * c).setRotation(rot + localRot);
     };
-    const place = (im: Phaser.GameObjects.Image, p: Vec, rot: number, localRot: number) => {
-      const w = toWorld(p, rot);
-      im.setPosition(w.x, w.y).setRotation(rot + localRot);
-    };
+    const sway = ph * SWAY * amp;
+    const legRot = this.legRot, bodyRot = this.torsoRot + sway;
+    // the upper body shifts sideways over the planted foot (walking) or with a slow weight shift (standing)
+    const lat = -Math.cos(g.phase) * LEAN * amp + Math.sin(t * 0.45) * IDLE_SHIFT * idle;
+    const placeLeg = frame(x, y, legRot);
+    const placeBody = frame(x - Math.sin(this.torsoRot) * lat, y + Math.cos(this.torsoRot) * lat, bodyRot);
 
-    this.shadow.setPosition(x + 3, y + 4).setDisplaySize(46, 50).setRotation(face);
+    this.shadow.setPosition(x + 3, y + 4).setDisplaySize(46, 50).setRotation(legRot);
 
-    // legs: boot at the planted foot (never stretched), trousers stretched from hip to heel
+    // legs: boot at the foot (never stretched), trousers stretched from hip to heel.
+    // The feet step along the direction of travel, which is not always the facing (strafing, backing up).
+    const rel = wrap((pose.moveDir ?? face) - legRot), ca = Math.cos(rel), sa = Math.sin(rel);
+    const reach = STRAFE_REACH + (1 - STRAFE_REACH) * Math.abs(ca);
+    const bootRot = BOOT_TURN * Math.sin(2 * rel) * amp;
     [-1, 1].forEach((side, i) => {
-      const raw = side * ph * FOOT_SWING * amp, fwd = raw < 0 ? raw * 0.65 : raw;   // trailing foot stays closer, mostly under the backpack
-      const heel = { x: fwd - this.d.boot.length * 0.45, y: side * FOOT_SPREAD };
+      const f = footForward(g, side) * reach + side * Math.sin(this.turnPhase) * TURN_STEP * this.turnAmp;
+      const half = this.d.boot.length * 0.45;
+      const heel = { x: ca * f - Math.cos(bootRot) * half, y: side * FOOT_SPREAD + sa * f - Math.sin(bootRot) * half };
       const hip = { x: HIP.x, y: side * HIP.y };
       const v = { x: heel.x - hip.x, y: heel.y - hip.y };
       const len = Math.max(3, Math.hypot(v.x, v.y));
       const { tr, boot } = this.legs[i];
-      place(boot, heel, legRot, 0);
-      place(tr, hip, legRot, Math.atan2(v.y, v.x));
+      placeLeg(boot, heel, bootRot);
+      placeLeg(tr, hip, Math.atan2(v.y, v.x));
       tr.setDisplaySize(len + 2, this.d.trousers.size[1]);
     });
 
-    // arms. Flashlight on: two-bone IK, both hands grip it in front of the chest.
-    // Empty hands: one 'hanging arm' sprite per side (shoulder, sleeve and fist along the body side),
-    // stretched/shortened from the shoulder so the hand swings forward and back with the step.
-    const up = pose.flashlightUp;
-    for (const side of ['L', 'R'] as const) {
-      this.arm[side].up.setVisible(up); this.arm[side].lo.setVisible(up);
-      for (const im of Object.values(this.hang[side])) im.setVisible(!up);
+    // arms. Flashlight up: two-bone IK, both hands grip it in front of the chest. The grip is aimed
+    // along the facing (where the beam goes), not along the lagging, swaying torso.
+    // Empty hands: hanging arms that swing with the step. Raising/lowering blends between the two.
+    this.applyArmAlpha();
+    const aim = wrap(face - bodyRot), ac = Math.cos(aim), as = Math.sin(aim);
+    const toBody = (p: Vec) => ({ x: p.x * ac - p.y * as, y: p.x * as + p.y * ac });
+    const e = this.raise * this.raise * (3 - 2 * this.raise);
+    if (this.raise > 0.25) {
+      const bob = GRIP_BOB * ph2 * amp + 0.3 * Math.sin(t * 1.1) * idle;
+      const target = (side: 'L' | 'R', grip: Vec) => {
+        const h = this.d.hang[side], gp = toBody({ x: grip.x + bob, y: grip.y });
+        const rx = h.edge[0] + HANG_REST, ry = h.edge[1] + HANG_REST * h.slant + this.hangOut[side];   // wrist of the hanging arm at rest
+        return { x: rx + (gp.x - rx) * e, y: ry + (gp.y - ry) * e };
+      };
+      this.solveArm('L', target('L', pose.leftHand ?? GRIP_L), placeBody);
+      const handR = this.solveArm('R', target('R', GRIP_R), placeBody);
+      if (this.held) placeBody(this.held, { x: handR.x + ac * HELD_FWD + as, y: handR.y + as * HELD_FWD - ac }, aim);
     }
-    if (up) {
-      this.solveArm('L', pose.leftHand ?? GRIP_L, bodyRot, place);
-      const handR = this.solveArm('R', GRIP_R, bodyRot, place);
-      if (this.held) place(this.held.setVisible(true), { x: handR.x, y: handR.y - 1 }, bodyRot, 0);
-    } else {
-      if (this.held) this.held.setVisible(false);
+    if (this.raise < 0.75) {
       (['L', 'R'] as const).forEach((side, i) => {
         // swing: +1 = front of the swing, -1 = back; opposite to the leg on that side
         const sw = (i ? -1 : 1) * ph * amp;
-        this.hangArm(side, sw, bodyRot, place);
+        this.hangArm(side, sw, breath * BREATH_ARM, placeBody);
       });
     }
 
-    place(this.torso, { x: 0, y: 0 }, bodyRot, 0);
-    if (this.radio) place(this.radio, { x: -2, y: this.d.arms.L.shoulder[1] * 0.62 }, bodyRot, -0.25);
+    const scale = 1 + BOB * ph2 * amp + BREATH * breath;
+    const ts = this.d.parts.torso.size, hs = this.d.parts.head.size, hk = 1 + BOB * 0.6 * ph2 * amp;
+    placeBody(this.torso, { x: 0, y: 0 }, 0);
+    this.torso.setDisplaySize(ts[0] * scale, ts[1] * scale);
+    if (this.radio) placeBody(this.radio, { x: -2, y: this.d.arms.L.shoulder[1] * 0.62 }, -0.25);
     const hp = this.d.parts.head.pos;
-    place(this.head, { x: hp[0], y: hp[1] }, face + sway * 0.4, 0);
+    placeBody(this.head, { x: hp[0], y: hp[1] }, face + sway * 0.4 + HEAD_LOOK * Math.sin(t * 0.7) * idle - bodyRot);
+    this.head.setDisplaySize(hs[0] * hk, hs[1] * hk);
   }
 
   /**
-   * Empty hand hanging at the side. Upper arm pivots at the shoulder, forearm at the elbow,
-   * cuff + fist at the wrist. Swinging moves the wrist forward/back; at both ends of the swing
-   * the hand is higher (closer to the camera), so the hand and the wrist end of the forearm grow.
+   * Empty hand hanging at the side. The shoulder cap is fixed and drawn on top; the sleeve and the hand
+   * (cuff + fist) share one pivot at the wrist and slide along the sleeve, out from under the cap's front
+   * edge or back under it. What is behind that edge is cropped away, so nothing shows past the cap.
+   * The fist keeps its shape; at both ends of the swing it is higher (closer to the camera) and is
+   * drawn a little bigger. `out` moves the whole arm away from the body (breathing).
    */
-  private hangArm(side: 'L' | 'R', sw: number, rot: number, place: (im: Phaser.GameObjects.Image, p: Vec, rot: number, lr: number) => void) {
+  private hangArm(side: 'L' | 'R', sw: number, out: number, place: Place) {
     const h = this.d.hang[side], im = this.hang[side];
     const f = Math.max(sw, 0), b = Math.max(-sw, 0);
-    const inward = -Math.sign(h.wrist[1]);
-    const dx = f * HANG_FWD - b * HANG_BACK, dy = inward * f * HANG_IN;
-    const S = { x: h.shoulder[0], y: h.shoulder[1] };
-    const E0 = { x: h.elbow[0], y: h.elbow[1] }, W0 = { x: h.wrist[0], y: h.wrist[1] };
-    const E = { x: E0.x + dx * HANG_ELBOW_FOLLOW, y: E0.y + dy * HANG_ELBOW_FOLLOW };
-    const W = { x: W0.x + dx, y: W0.y + dy };
+    const oy = Math.sign(h.shoulder[1]) * out + this.hangOut[side];
+    // length of sleeve showing ahead of the cap's edge; below zero the cuff is under the cap
+    const v = clamp(HANG_REST + f * HANG_FWD - b * HANG_BACK, -h.cuff, h.reach);
+    const wrist = { x: h.edge[0] + v, y: h.edge[1] + v * h.slant + oy };
     const lift = 1 + HAND_LIFT_FWD * f * f + HAND_LIFT_BACK * b * b;
-    const hs = HAND_SIZE * lift;
-    const ang = (a: Vec, c: Vec) => Math.atan2(c.y - a.y, c.x - a.x);
-    const len = (a: Vec, c: Vec) => Math.hypot(c.x - a.x, c.y - a.y);
 
-    const upRot = ang(S, E) - ang(S, E0);
-    place(im.up, S, rot, upRot);
-    im.up.setDisplaySize(h.upper.size[0] * len(S, E) / len(S, E0), h.upper.size[1]);
-
-    const loRot = ang(E, W) - ang(E0, W0);
-    place(im.lo, E, rot, loRot);
-    im.lo.setDisplaySize(h.lower.size[0] * len(E, W) / len(E0, W0), h.lower.size[1] * (1 + (lift - 1) * FOREARM_LIFT));
-
-    place(im.hand, W, rot, loRot);
-    im.hand.setDisplaySize(h.hand.size[0] * hs, h.hand.size[1] * hs);
+    place(im.up, { x: h.shoulder[0], y: h.shoulder[1] + oy }, 0);
+    place(im.lo, wrist, 0);
+    place(im.hand, wrist, 0);
+    im.hand.setDisplaySize(h.hand.size[0] * lift, h.hand.size[1] * lift);
+    const crop = (image: Phaser.GameObjects.Image, part: PartImg, scale: number) => {
+      const px = image.frame.width / part.size[0];   // texture pixels per world unit
+      const x = clamp((part.origin[0] * part.size[0] - (v + HANG_COVER) / scale) * px, 0, image.frame.width);
+      image.setCrop(x, 0, image.frame.width - x, image.frame.height);
+    };
+    crop(im.lo, h.lower, 1);
+    crop(im.hand, h.hand, lift);
   }
 
   /**
    * Two-bone IK in local space. The forearm + hand keeps its length (so the hand never distorts);
    * the upper arm shortens down to half its length when the hand is close to the shoulder,
-   * which reads as an arm hanging down when seen from above.
+   * which reads as an arm hanging down when seen from above, and draws up to ARM_EXTEND longer
+   * to reach a grip held out in front.
    */
-  private solveArm(side: 'L' | 'R', target: Vec, rot: number, place: (im: Phaser.GameObjects.Image, p: Vec, rot: number, lr: number) => void): Vec {
+  private solveArm(side: 'L' | 'R', target: Vec, place: Place): Vec {
     const a = this.arm[side], d = a.d;
-    const S = { x: d.shoulder[0], y: d.shoulder[1] };
+    const S = { x: d.shoulder[0], y: d.shoulder[1] + this.armOut[side] };
     let tx = target.x - S.x, ty = target.y - S.y;
     let dist = Math.hypot(tx, ty);
     const la = d.lowerLen;
-    const ua = Phaser.Math.Clamp(dist / 0.9 - la, d.upperLen * 0.5, d.upperLen);
+    const ua = Phaser.Math.Clamp(dist / 0.9 - la, d.upperLen * 0.5, d.upperLen * ARM_EXTEND);
     const max = (ua + la) * 0.999;
     if (dist > max) { tx *= max / dist; ty *= max / dist; dist = max; }
     dist = Math.max(dist, Math.abs(ua - la) + 0.01);
@@ -207,8 +326,8 @@ export class CharacterRig {
     const upAng = Math.abs(S.y + Math.sin(c1) * ua) > Math.abs(S.y + Math.sin(c2) * ua) ? c1 : c2;
     const E = { x: S.x + Math.cos(upAng) * ua, y: S.y + Math.sin(upAng) * ua };
     const loAng = Math.atan2(S.y + ty - E.y, S.x + tx - E.x);
-    place(a.up, S, rot, upAng - d.upperAngle);
-    place(a.lo, E, rot, loAng - d.lowerAngle);
+    place(a.up, S, upAng - d.upperAngle);
+    place(a.lo, E, loAng - d.lowerAngle);
     // upper arm images run along image y: shorten along y only
     a.up.setDisplaySize(d.upper.size[0], d.upper.size[1] * (ua / d.upperLen));
     return { x: E.x + Math.cos(loAng) * la, y: E.y + Math.sin(loAng) * la };

@@ -36,7 +36,7 @@ type Footprint = { x: number; y: number; dir: number; age: number };
 export class GameScene extends Phaser.Scene {
   private segs: Seg[] = [];
   private blockers: Rect[] = [];
-  private player = { ...playerStart, vx: 0, vy: 0, gait: newGait() };
+  private player = { ...playerStart, vx: 0, vy: 0, moveDir: playerStart.face, gait: newGait() };
   private playerRig!: CharacterRig;
   private guardRig!: CharacterRig;
   private guard = { x: patrol[0].x, y: patrol[0].y, face: 0, target: 1, wait: 0, waitFace: 0, speed: 0, gait: newGait(), alpha: 0 };
@@ -168,7 +168,7 @@ export class GameScene extends Phaser.Scene {
     this.separatePlayerFromGuard();
     this.updateLightAndFog();
     this.updateDetection();
-    this.updateCharacters();
+    this.updateCharacters(dt);
     this.updateTrace(dt);
   }
 
@@ -193,6 +193,8 @@ export class GameScene extends Phaser.Scene {
     }
     const moved = Math.hypot(p.x - x0, p.y - y0);
     advanceGait(p.gait, moved, dt, moved / dt / WALK_SPEED);
+    // direction of travel for the legs: it differs from the facing while the look drag is held
+    if (moved / dt > 10) p.moveDir = Math.atan2(p.y - y0, p.x - x0);
 
     // facing: the look drag (right side) wins over the walking direction
     const lookMag = Math.hypot(controls.lookX, controls.lookY);
@@ -338,10 +340,10 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
-  private updateCharacters() {
+  private updateCharacters(dt = 0) {
     const p = this.player, g = this.guard;
-    this.playerRig.update(p.x, p.y, p.face, { gait: p.gait, flashlightUp: controls.flashlight });
-    this.guardRig.update(g.x, g.y, g.face, { gait: g.gait, flashlightUp: true });
+    this.playerRig.update(p.x, p.y, p.face, { gait: p.gait, flashlightUp: controls.flashlight, moveDir: p.moveDir, dt });
+    this.guardRig.update(g.x, g.y, g.face, { gait: g.gait, flashlightUp: true, dt });
     this.guardRig.setAlpha(g.alpha);
     const showMarker = g.alpha > 0.3 && (controls.seen || g.wait > 0);
     this.marker.setVisible(showMarker).setPosition(g.x, g.y - 40)
