@@ -80,7 +80,17 @@ export type Pose = {
   moveDir?: number;
   /** frame time in seconds. Omitted or 0: no easing, the rig snaps to the pose (previews, first frame). */
   dt?: number;
+  /** crouching (GDD 4.1): lower and leaning forward, shorter steps */
+  crouch?: boolean;
 };
+
+// crouch: seen from above the body is lower (a little smaller) and leans forward, the steps are short
+const CROUCH_TIME = 0.15;            // s to crouch / stand up
+const CROUCH_BODY = 0.05;            // torso scale -5%
+const CROUCH_HEAD = 0.08;            // head scale -8%
+const CROUCH_LEAN = 2.5;             // head and shoulders forward, units
+const CROUCH_REACH = 0.35;           // steps 35% shorter
+const CROUCH_FEET = 3;               // feet a bit forward (bent knees)
 
 export class CharacterRig {
   readonly images: Phaser.GameObjects.Image[] = [];
@@ -103,6 +113,7 @@ export class CharacterRig {
   private turnPhase = 0;
   private turnAmp = 0;
   private raise = 1;                 // 0 = empty hands at the sides, 1 = flashlight grip
+  private crouchK = 0;               // 0 = standing, 1 = crouched (eased)
   /** how far each arm is moved out from its measured joint so it lines up with the shoulder tip (signed, local y) */
   private hangOut: Record<'L' | 'R', number>;
   private armOut: Record<'L' | 'R', number>;
@@ -205,6 +216,9 @@ export class CharacterRig {
     this.turnBody(face, dt, idle);
     const up = pose.flashlightUp;
     this.raise = this.ready && dt > 0 ? clamp(this.raise + (up ? 1 : -1) * dt / RAISE_TIME, 0, 1) : up ? 1 : 0;
+    const cr = pose.crouch ?? false;
+    this.crouchK = this.ready && dt > 0 ? clamp(this.crouchK + (cr ? 1 : -1) * dt / CROUCH_TIME, 0, 1) : cr ? 1 : 0;
+    const ck = this.crouchK * this.crouchK * (3 - 2 * this.crouchK);
     this.ready = true;
 
     const frame = (ox: number, oy: number, rot: number): Place => {
@@ -223,10 +237,10 @@ export class CharacterRig {
     // legs: boot at the foot (never stretched), trousers stretched from hip to heel.
     // The feet step along the direction of travel, which is not always the facing (strafing, backing up).
     const rel = wrap((pose.moveDir ?? face) - legRot), ca = Math.cos(rel), sa = Math.sin(rel);
-    const reach = STRAFE_REACH + (1 - STRAFE_REACH) * Math.abs(ca);
+    const reach = (STRAFE_REACH + (1 - STRAFE_REACH) * Math.abs(ca)) * (1 - CROUCH_REACH * ck);
     const bootRot = BOOT_TURN * Math.sin(2 * rel) * amp;
     [-1, 1].forEach((side, i) => {
-      const f = footForward(g, side) * reach + side * Math.sin(this.turnPhase) * TURN_STEP * this.turnAmp;
+      const f = footForward(g, side) * reach + side * Math.sin(this.turnPhase) * TURN_STEP * this.turnAmp + CROUCH_FEET * ck;
       const half = this.d.boot.length * 0.45;
       const heel = { x: ca * f - Math.cos(bootRot) * half, y: side * FOOT_SPREAD + sa * f - Math.sin(bootRot) * half };
       const hip = { x: HIP.x, y: side * HIP.y };
@@ -264,13 +278,13 @@ export class CharacterRig {
       });
     }
 
-    const scale = 1 + BOB * ph2 * amp + BREATH * breath;
-    const ts = this.d.parts.torso.size, hs = this.d.parts.head.size, hk = 1 + BOB * 0.6 * ph2 * amp;
-    placeBody(this.torso, { x: 0, y: 0 }, 0);
+    const scale = (1 + BOB * ph2 * amp + BREATH * breath) * (1 - CROUCH_BODY * ck);
+    const ts = this.d.parts.torso.size, hs = this.d.parts.head.size, hk = (1 + BOB * 0.6 * ph2 * amp) * (1 - CROUCH_HEAD * ck);
+    placeBody(this.torso, { x: CROUCH_LEAN * 0.4 * ck, y: 0 }, 0);
     this.torso.setDisplaySize(ts[0] * scale, ts[1] * scale);
     if (this.radio) placeBody(this.radio, { x: -2, y: this.d.arms.L.shoulder[1] * 0.62 }, -0.25);
     const hp = this.d.parts.head.pos;
-    placeBody(this.head, { x: hp[0], y: hp[1] }, face + sway * 0.4 + HEAD_LOOK * Math.sin(t * 0.7) * idle - bodyRot);
+    placeBody(this.head, { x: hp[0] + CROUCH_LEAN * ck, y: hp[1] }, face + sway * 0.4 + HEAD_LOOK * Math.sin(t * 0.7) * idle - bodyRot);
     this.head.setDisplaySize(hs[0] * hk, hs[1] * hk);
   }
 

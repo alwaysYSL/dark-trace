@@ -6,6 +6,7 @@ const REF_H = 720;
 const JOY_R = 97;          // joystick ring radius
 const KNOB_R = 40;
 const JOY_GRAB = 1.6;      // touches within 1.6x the ring radius grab the joystick
+const SPRINT_PUSH = 1.25;  // finger further than 1.25x the ring radius from the centre: sprint (GDD 4.3)
 const LOOK_R = 80;         // drag distance for a full look / peek
 const BTN_R = 47;          // secondary button radius
 const TEXT = '#d8d4c8';
@@ -23,6 +24,9 @@ export class UIScene extends Phaser.Scene {
   private lookKnob = { x: 0, y: 0 };
   private flashBtn!: Phaser.GameObjects.Container;
   private flashG!: Phaser.GameObjects.Graphics;
+  private crouchBtn!: Phaser.GameObjects.Container;
+  private crouchG!: Phaser.GameObjects.Graphics;
+  private staminaLabel!: Phaser.GameObjects.Text;
   private objective!: Phaser.GameObjects.Text;
   private objectiveBg!: Phaser.GameObjects.Graphics;
   private seenText!: Phaser.GameObjects.Text;
@@ -47,10 +51,11 @@ export class UIScene extends Phaser.Scene {
     this.seenText = this.add.text(0, 0, 'DIKEJAR!', { fontFamily: 'sans-serif', fontStyle: 'bold', color: '#d04a3f' }).setOrigin(0.5).setVisible(false);
     this.hud = this.add.graphics();
     this.healthLabel = this.add.text(0, 0, 'HEALTH', { fontFamily: 'sans-serif', fontStyle: '600', color: TEXT }).setOrigin(0, 1);
+    this.staminaLabel = this.add.text(0, 0, 'STAMINA', { fontFamily: 'sans-serif', fontStyle: '600', color: TEXT }).setOrigin(0, 1);
     this.edgeIcon = this.add.graphics();
     this.edgeText = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: '800', color: '#c9a14a' }).setOrigin(0.5).setVisible(false);
     this.message = this.add.text(0, 0, '', { fontFamily: 'sans-serif', fontStyle: 'bold', color: TEXT, stroke: '#000000', strokeThickness: 5 }).setOrigin(0.5).setAlpha(0);
-    this.hint = this.add.text(0, 0, 'Prototipe Phase 2A · kiri: gerak · kanan: geser untuk melihat · WASD + mouse · F: senter', { fontFamily: 'sans-serif', color: 'rgba(216,212,200,0.55)' }).setOrigin(0, 1);
+    this.hint = this.add.text(0, 0, 'Prototipe Phase 2B · kiri: gerak (dorong melewati ring: sprint) · kanan: geser untuk melihat · WASD + mouse · Shift: sprint · C: jongkok · F: senter', { fontFamily: 'sans-serif', color: 'rgba(216,212,200,0.55)' }).setOrigin(0, 1);
     this.fps = this.add.text(0, 0, '', { fontFamily: 'monospace', color: 'rgba(216,212,200,0.55)' }).setOrigin(1, 1);
     this.fullBtn = this.add.text(0, 0, '⛶', { fontFamily: 'sans-serif', color: TEXT }).setOrigin(1, 0).setInteractive({ useHandCursor: true });
     this.fullBtn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, () => this.scale.toggleFullscreen());
@@ -62,6 +67,12 @@ export class UIScene extends Phaser.Scene {
     this.flashBtn = this.add.container(0, 0, [this.flashG, flashLabel]);
     this.flashBtn.setSize(BTN_R * 2, BTN_R * 2).setInteractive({ useHandCursor: true });
     this.flashBtn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => { controls.flashlight = !controls.flashlight; });
+
+    this.crouchG = this.add.graphics();
+    const crouchLabel = this.add.text(0, 0, 'JONGKOK', { fontFamily: 'sans-serif', fontStyle: 'bold', color: TEXT }).setOrigin(0.5).setName('label');
+    this.crouchBtn = this.add.container(0, 0, [this.crouchG, crouchLabel]);
+    this.crouchBtn.setSize(BTN_R * 2, BTN_R * 2).setInteractive({ useHandCursor: true });
+    this.crouchBtn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_DOWN, () => { controls.crouch = !controls.crouch; });
 
     this.input.on(Phaser.Input.Events.POINTER_DOWN, this.onDown, this);
     this.input.on(Phaser.Input.Events.POINTER_MOVE, this.onMove, this);
@@ -88,6 +99,7 @@ export class UIScene extends Phaser.Scene {
     this.objectiveBg.clear().fillStyle(0x000000, 0.5).fillRoundedRect(W / 2 - ow / 2, 42 * u - oh / 2, ow, oh, 10 * u);
     this.seenText.setFontSize(fs(30)).setPosition(W / 2, 100 * u);
     this.healthLabel.setFontSize(fs(12 * HUD)).setPosition(28 * HUD * u, (34 - 5) * HUD * u);
+    this.staminaLabel.setFontSize(fs(12 * HUD)).setPosition(28 * HUD * u, (70 - 5) * HUD * u);
     this.edgeText.setFontSize(fs(24));
     this.message.setFontSize(fs(26)).setPosition(W / 2, H * 0.32);
     this.hint.setFontSize(fs(13)).setPosition(24 * u, H - 12 * u);
@@ -97,6 +109,9 @@ export class UIScene extends Phaser.Scene {
     // flashlight button: bottom-right, same place as SENTER in mockup v3
     this.flashBtn.setPosition(W - 275 * u, H - 230 * u).setScale(u);
     (this.flashBtn.getByName('label') as Phaser.GameObjects.Text).setFontSize('14px').setPosition(0, BTN_R - 18);
+    // crouch button: below-left of SENTER, as JONGKOK in mockup v3
+    this.crouchBtn.setPosition(W - 312 * u, H - 88 * u).setScale(u);
+    (this.crouchBtn.getByName('label') as Phaser.GameObjects.Text).setFontSize('14px').setPosition(0, BTN_R - 18);
 
     this.joyBase = this.restPos();
     if (this.joyPointer === null) this.joyKnob = { ...this.joyBase };
@@ -127,6 +142,7 @@ export class UIScene extends Phaser.Scene {
     if (d > R) { dx *= R / d; dy *= R / d; }
     this.joyKnob = { x: this.joyBase.x + dx, y: this.joyBase.y + dy };
     controls.joyX = dx / R; controls.joyY = dy / R;
+    controls.sprint = d > R * SPRINT_PUSH;
   }
 
   private onMove(p: Phaser.Input.Pointer) {
@@ -144,7 +160,7 @@ export class UIScene extends Phaser.Scene {
   private onUp(p: Phaser.Input.Pointer) {
     if (p.id === this.joyPointer) {
       this.joyPointer = null;
-      controls.joyX = 0; controls.joyY = 0;
+      controls.joyX = 0; controls.joyY = 0; controls.sprint = false;
       this.joyKnob = { ...this.joyBase };
     } else if (p.id === this.lookPointer) {
       this.lookPointer = null;
@@ -185,6 +201,13 @@ export class UIScene extends Phaser.Scene {
     this.joyRing.clear()
       .lineStyle(3 * u, 0xd8d4c8, active ? 0.5 : 0.3).strokeCircle(this.joyBase.x, this.joyBase.y, JOY_R * u)
       .fillStyle(0xd8d4c8, active ? 0.4 : 0.22).fillCircle(this.joyKnob.x, this.joyKnob.y, KNOB_R * u);
+    if (controls.sprinting) {
+      // sprint: green arc on the outside of the ring, toward the push direction
+      const a = Math.atan2(this.joyKnob.y - this.joyBase.y, this.joyKnob.x - this.joyBase.x);
+      this.joyRing.lineStyle(5 * u, 0x6e9a8f, 0.85).beginPath();
+      this.joyRing.arc(this.joyBase.x, this.joyBase.y, (JOY_R + 14) * u, a - 0.5, a + 0.5);
+      this.joyRing.strokePath();
+    }
     if (this.lookPointer !== null) {
       this.joyRing.lineStyle(2 * u, 0xd8d4c8, 0.2).strokeCircle(this.lookStart.x, this.lookStart.y, LOOK_R * u)
         .fillStyle(0xd8d4c8, 0.18).fillCircle(this.lookKnob.x, this.lookKnob.y, 22 * u);
@@ -202,6 +225,16 @@ export class UIScene extends Phaser.Scene {
       g.lineBetween(14, -14, 22, -19); g.lineBetween(14, -7, 23, -7); g.lineBetween(14, 0, 22, 5);
     }
     (this.flashBtn.getByName('label') as Phaser.GameObjects.Text).setAlpha(on ? 1 : 0.5);
+
+    // crouch button (figure from mockup v3)
+    const cr = controls.crouch, cg = this.crouchG.clear();
+    cg.fillStyle(cr ? 0x28281f : 0x0a0a0a, cr ? 0.75 : 0.55).fillCircle(0, 0, BTN_R);
+    cg.lineStyle(3, 0xd8d4c8, cr ? 0.85 : 0.35).strokeCircle(0, 0, BTN_R);
+    cg.fillStyle(0xd8d4c8, cr ? 1 : 0.45).fillCircle(5, -21, 6);
+    cg.lineStyle(4, 0xd8d4c8, cr ? 1 : 0.45).beginPath();
+    cg.moveTo(2, -13); cg.lineTo(-7, 0); cg.lineTo(5, 2); cg.lineTo(3, 12); cg.moveTo(-7, 0); cg.lineTo(-14, 10);
+    cg.strokePath();
+    (this.crouchBtn.getByName('label') as Phaser.GameObjects.Text).setAlpha(cr ? 1 : 0.5);
 
     // pursuit: pulsing red screen edge (GDD 5.5); caught: short red flash
     const { width: W, height: H } = this.scale;
@@ -222,6 +255,10 @@ export class UIScene extends Phaser.Scene {
     hb.fillStyle(0x000000, 0.55).fillRoundedRect(28 * k, 34 * k, 180 * k, 12 * k, 6 * k);
     const hv = controls.health / 100;
     if (hv > 0) hb.fillStyle(0xa9544b, 1).fillRoundedRect(30 * k, 36 * k, 176 * k * hv, 8 * k, Math.min(4 * k, 88 * k * hv));
+    // stamina bar: dimmer while exhausted (sprint blocked until it is back to 20)
+    hb.fillStyle(0x000000, 0.55).fillRoundedRect(28 * k, 70 * k, 180 * k, 12 * k, 6 * k);
+    const sv = controls.stamina / 100;
+    if (sv > 0.01) hb.fillStyle(0x6e9a8f, controls.exhausted ? 0.45 : 1).fillRoundedRect(30 * k, 72 * k, 176 * k * sv, 8 * k, Math.min(4 * k, 88 * k * sv));
 
     this.drawEdgeIcon();
     this.fps.setText(`${Math.round(this.game.loop.actualFps)} FPS`);

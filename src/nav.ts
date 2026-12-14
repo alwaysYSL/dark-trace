@@ -77,8 +77,9 @@ export class NavGrid {
    * Distances (in world units, along walkable cells) from (x, y) to every cell, up to maxDist.
    * Dijkstra with 8 neighbours. Used for sound (path distance) and for picking search points.
    */
-  distanceField(x: number, y: number, maxDist: number): Float32Array {
-    const dist = new Float32Array(this.cols * this.rows).fill(Infinity);
+  distanceField(x: number, y: number, maxDist: number): Float64Array {
+    // Float64: with Float32 the stored distance rounds below the queued priority and cells get skipped
+    const dist = new Float64Array(this.cols * this.rows).fill(Infinity);
     const s = this.nearestWalkable(x, y);
     if (s < 0) return dist;
     dist[s] = 0;
@@ -95,13 +96,13 @@ export class NavGrid {
     return dist;
   }
 
-  distanceAt(field: Float32Array, x: number, y: number) {
+  distanceAt(field: Float64Array, x: number, y: number) {
     const i = this.nearestWalkable(x, y);
     return i < 0 ? Infinity : field[i];
   }
 
   /** Random walkable point whose path distance from the field's origin is between min and max. */
-  randomPointWithin(field: Float32Array, min: number, max: number, rnd = Math.random): Vec | null {
+  randomPointWithin(field: Float64Array, min: number, max: number, rnd = Math.random): Vec | null {
     const cand: number[] = [];
     for (let i = 0; i < field.length; i++) if (field[i] >= min && field[i] <= max) cand.push(i);
     return cand.length ? this.centre(cand[Math.floor(rnd() * cand.length)]) : null;
@@ -129,7 +130,7 @@ export class NavGrid {
     if (s < 0 || t < 0) return null;
     if (s === t) return [this.walkable(b.x, b.y) ? { x: b.x, y: b.y } : this.centre(t)];
     const tp = this.centre(t);
-    const g = new Float32Array(this.cols * this.rows).fill(Infinity);
+    const g = new Float64Array(this.cols * this.rows).fill(Infinity);
     const from = new Int32Array(this.cols * this.rows).fill(-1);
     const h = (i: number) => { const p = this.centre(i); const dx = Math.abs(p.x - tp.x), dy = Math.abs(p.y - tp.y); return Math.max(dx, dy) + (SQRT2 - 1) * Math.min(dx, dy); };
     const heap = new MinHeap();

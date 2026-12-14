@@ -32,7 +32,9 @@ export const walls: Rect[] = [
   ...vWall(600, TOP, BOT, [[-100, -20], [250, 330], [600, 680]]),  // laundry / bedroom / storage
   ...hWall(60, L, 120), ...hWall(340, L, 120),                     // storage / bathroom / bedroom 2
   ...hWall(200, 240, 600, [[290, 370]]), ...hWall(520, 240, 600),  // kitchen / living / study
-  ...hWall(60, 600, R), ...hWall(400, 600, R),                     // laundry / bedroom / storage
+  // laundry / bedroom / storage SE. Phase 2B: doors laundry <-> bedroom and bedroom <-> storage SE,
+  // so the east side has its own loop and a long loop runs through the study (GDD 16, 2B)
+  ...hWall(60, 600, R, [[852, 929]]), ...hWall(400, 600, R, [[620, 700]]),
 ];
 
 export const rooms: Room[] = [
@@ -47,6 +49,16 @@ export const rooms: Room[] = [
   { name: 'bedroom', x: 600, y: 60, w: 340, h: 340, floor: 'H4_floor_carpet' },
   { name: 'storage-se', x: 600, y: 400, w: 340, h: 360, floor: 'H5_floor_herringbone' },
 ];
+
+/**
+ * How loud footsteps are on each floor (GDD 5.1 B): carpet x0.6, tiles x1.2, wood x1.0.
+ * Rugs (flat props) count as carpet.
+ */
+export const floorNoise: Record<string, number> = {
+  H1_floor_wood: 1, H2_floor_bathroom_tile: 1.2, H3_floor_kitchen_tile: 1.2,
+  H4_floor_carpet: 0.6, H5_floor_herringbone: 1,
+};
+export const RUG_NOISE = 0.6;
 
 // World size of one texture repeat, per floor texture
 export const floorTile: Record<string, number> = {
@@ -96,12 +108,12 @@ export const props: Prop[] = [
   { sprite: 'F1_cardboard_box', x: 815, y: -122, rot: 0.25, w: 40 },
   { sprite: 'E2_wardrobe', x: 720, y: 26, rot: 0, w: 120 },
   // bedroom
-  { sprite: 'E1_double_bed', x: 800, y: 163, rot: 0, w: 140 },
-  { sprite: 'B6_floor_lamp', x: 700, y: 96, rot: 0, w: 30 },
+  { sprite: 'E1_double_bed', x: 775, y: 163, rot: 0, w: 140 },
+  { sprite: 'B6_floor_lamp', x: 650, y: 96, rot: 0, w: 30 },
   { sprite: 'B4_rug', x: 790, y: 290, rot: 0, w: 110, flat: true },
   { sprite: 'E2_wardrobe', x: 790, y: 362, rot: 0, w: 120 },
   // storage SE
-  { sprite: 'F2_wooden_crate', x: 680, y: 480, rot: 0.1, w: 50 },
+  { sprite: 'F2_wooden_crate', x: 650, y: 590, rot: 0.1, w: 50 },
   { sprite: 'F1_cardboard_box', x: 735, y: 520, rot: -0.2, w: 40 },
   { sprite: 'F1_cardboard_box', x: 880, y: 460, rot: 0.4, w: 38 },
   { sprite: 'F2_wooden_crate', x: 870, y: 700, rot: -0.1, w: 56 },

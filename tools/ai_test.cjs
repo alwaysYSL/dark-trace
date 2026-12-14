@@ -1,4 +1,4 @@
-// Headless checks for the Phase 2A guard AI (GDD 5.1 A, 5.2, 5.3). Runs the real build (dist/).
+// Headless checks for the guard AI and movement (GDD 4.1, 5.1, 5.2, 5.3). Runs the real build (dist/).
 // Each scenario places the player and the guard, lets the game run, and checks the guard's state.
 // Usage: npm run build && node tools/ai_test.cjs   (requires playwright). Exit code 1 if a check fails.
 const path = require('path');
@@ -29,7 +29,8 @@ const server = http.createServer((req, res) => {
   const check = (name, ok, info) => { console.log(`${ok ? 'OK  ' : 'FAIL'} ${name}${info ? '  ' + JSON.stringify(info) : ''}`); if (!ok) failed++; };
   const setup = (o) => page.evaluate((o) => {
     const s = window.game.scene.getScene('Game'), c = window.__controls;
-    c.flashlight = o.flash; c.health = 100;
+    c.flashlight = o.flash; c.health = 100; c.crouch = !!o.crouch; c.stamina = 100; c.exhausted = false;
+    s.noiseRings = [];
     Object.assign(s.player, o.player, { vx: 0, vy: 0, kx: 0, ky: 0, immune: 0 });
     const g = s.guard;
     g.reset();
@@ -110,6 +111,39 @@ const server = http.createServer((req, res) => {
   await hold(['KeyW'], 3000);
   const b = await page.evaluate(() => { const s = window.game.scene.getScene('Game'); return { py: Math.round(s.player.y), gy: Math.round(s.guard.y) }; });
   check('walk into a frozen guard: blocked', b.py - b.gy >= 41, b);
+
+  // ---- Phase 2B: sound (path distance), crouch, sprint, stamina
+  const walk = async (o, keys, ms) => { await setup(o); await page.waitForTimeout(300); await hold(keys, ms); await page.waitForTimeout(400); return state(); };
+  // guard in the living room facing east (the player is behind it, out of sight), player in the corridor
+  const corridor = { flash: false, player: { x: 180, y: 470, face: -Math.PI / 2 }, guard: { x: 330, y: 300, face: 0 } };
+
+  // 9. Walking in the corridor ~200 u of path from the guard (through the living room door): heard
+  r = await walk(corridor, ['KeyW'], 700);
+  check('walking ~200 u of path away: heard (suspicious / investigating)', ['suspicious', 'investigating'].includes(r.state), r);
+
+  // 10. The same walk crouched (96 u): not heard
+  r = await walk({ ...corridor, crouch: true }, ['KeyW'], 1200);
+  check('the same walk crouched: not heard', r.state === 'patrol', r);
+
+  // 11. Straight line 110 u, but a wall in between and ~530 u of path: walking is not heard
+  r = await walk({ flash: false, player: { x: 290, y: 585, face: 0 }, guard: { x: 300, y: 470, face: -Math.PI / 2 } }, ['KeyD'], 900);
+  check('behind a wall (straight 110 u, path ~530 u): walking not heard', r.state === 'patrol', r);
+
+  // 12. Further down the corridor (~330 u of path): walking not heard, sprinting heard -> straight to investigating
+  const far = { flash: false, player: { x: 180, y: 640, face: -Math.PI / 2 }, guard: { x: 330, y: 300, face: 0 } };
+  r = await walk(far, ['KeyW'], 500);
+  check('~330 u of path, walking: not heard', r.state === 'patrol', r);
+  r = await walk(far, ['ShiftLeft', 'KeyW'], 500);
+  check('~330 u of path, sprinting: heard, investigating', r.state === 'investigating', r);
+
+  // 13. Sprint drains stamina (~5 s from full), then the player is back to walking speed
+  await setup({ flash: false, player: { x: -200, y: 450, face: 0 }, guard: { x: 800, y: -100, face: 0 } });
+  await page.evaluate(() => { window.__controls.stamina = 12; });
+  await page.keyboard.down('ShiftLeft'); await page.keyboard.down('KeyS');
+  for (let i = 0; i < 40; i++) { await page.waitForTimeout(100); if (await page.evaluate(() => window.__controls.exhausted)) break; }
+  const st = await page.evaluate(() => ({ stamina: Math.round(window.__controls.stamina), exhausted: window.__controls.exhausted, sprinting: window.__controls.sprinting }));
+  await page.keyboard.up('KeyS'); await page.keyboard.up('ShiftLeft');
+  check('stamina runs out: exhausted, not sprinting', st.exhausted && !st.sprinting, st);
 
   console.log(errors.length ? 'ERRORS:\n' + errors.join('\n') : 'no page errors');
   console.log(failed ? `${failed} check(s) failed` : 'all checks passed');

@@ -214,6 +214,7 @@ Pemain dan penjaga memakai **rig 2D** (`src/rig.ts`): badan, kepala, lengan atas
 - **Kaki:** sepatu tidak pernah direntangkan, celana direntangkan dari pinggul ke tumit, sehingga kaki selalu tersambung ke badan. Kaki belakang tetap lebih dekat dan sebagian besar tertutup ransel. Tiap kaki bergerak dalam dua tahap: menapak (bergerak mundur dengan laju tetap saat badan melewatinya), lalu mengayun cepat ke depan. Kaki melangkah searah gerakan, bukan arah hadap, jadi jalan menyamping dan mundur terbaca benar (jangkauan langkah menyamping 40% dari langkah maju).
 - **Penjaga:** sama, ditambah radio kecil di bahu kiri (`I3_radio.png`). Radio ini bisa dipakai untuk animasi meraih radio saat waspada (Phase 2).
 - **Badan:** bahu berputar ±6,3° setiap langkah (kepala ikut 40%), badan bergeser 1,2 unit ke sisi kaki yang menapak dan membesar-mengecil 1,5% mengikuti langkah.
+- **Jongkok:** dalam 0,15 detik badan sedikit mengecil (−5%, kepala −8%, karena lebih jauh dari kamera), kepala dan bahu condong 2,5 unit ke depan, langkah 35% lebih pendek dan kaki sedikit maju (lutut ditekuk).
 - **Diam:** karakter tidak membeku. Ia bernapas (±4 detik per napas, badan ±1,5%, lengan menggantung ikut bergerak 0,3 unit), kepala bergerak sedikit (±1,7°) dan berat badan berpindah pelan ke kiri-kanan (±0,7 unit).
 - **Berbelok:** kepala dan arah senter langsung mengikuti arah hadap, badan menyusul (tertinggal paling banyak 20°), kaki paling akhir (paling banyak 43°). Saat berdiri, kaki tetap menapak selama arah hadap berubah kurang dari ±26°. Lebih dari itu kaki melangkah kecil di tempat.
 - **Ritme:** panjang langkah bertambah dengan kecepatan (34 unit + 0,18 × kecepatan): ±56 unit (0,9 C, 2,2 langkah/detik) untuk penjaga dan 70 unit (1,1 C, 2,9 langkah/detik) untuk pemain. Fase langkah dihitung dari jarak yang benar-benar ditempuh, sehingga animasi berhenti saat menabrak dinding dan melambat saat joystick hanya didorong sedikit. Saat berhenti, langkah diselesaikan dulu sampai kedua kaki merapat.
@@ -311,7 +312,8 @@ Nilai awal (jarak dengar dalam jalur, bukan garis lurus) [USULAN Phase 2]:
 | Langkah sprint | 8 C (512 u) | Investigating, langsung menuju sumber |
 | Botol pecah | 10 C (640 u) | Investigating ke titik pecah |
 
-- Opsional di 2B: jenis lantai mengubah suara langkah. Karpet ×0,6, ubin ×1,2, kayu ×1,0.
+- Jenis lantai mengubah suara langkah: karpet dan permadani ×0,6, ubin (dapur, laundry, kamar mandi) ×1,2, kayu ×1,0.
+- Suara langkah dibuat setiap kaki menapak. Langkah jalan dan jongkok membuat penjaga Suspicious (menoleh ke sumber suara, lalu Investigating). Langkah sprint langsung membuat penjaga Investigating. Saat mengejar, penjaga yang tidak melihat pemain mengikuti suara langkah.
 - Jarak jalur dihitung di grid navigasi yang sama dengan pathfinding penjaga. Jejak kaki penjaga (Bagian 3.5) ikut memakai jarak jalur.
 
 Musuh menyelidiki sumber suara sesuai kemampuan pendengarannya. Jarak suara dihitung berdasarkan jalur yang bisa dilalui (pathfinding), bukan garis lurus, sehingga suara tidak "tembus" dinding.
@@ -367,7 +369,7 @@ Perpindahan state [USULAN Phase 2]:
 
 Stealth hanya adil kalau pemain bisa membaca apa yang diketahui penjaga.
 Mockup: `docs/mockups/mockup_v4_sheet.png` (frame game asli + overlay usulan, dibuat dengan `tools/render_mockup_v4.cjs`).
-- **Sorotan senter penjaga terlihat menembus fog**, selama lantai yang disinari berada di garis pandang pemain (tidak tembus dinding). Ditambah jejak kaki (Bagian 3.5), ini alat utama untuk membaca posisi penjaga di gelap.
+- **Sorotan senter penjaga terlihat menembus fog**, selama lantai yang disinari berada di garis pandang pemain (tidak tembus dinding). Senter penjaga dan senter pemain digambar dengan cara yang sama: lantai yang disinari terlihat (masker cahaya, memudar ke ujung sorotan) dan diberi cahaya hangat lembut. Area yang pernah disinari senter penjaga di depan mata pemain ikut tercatat sebagai Explored. Ditambah jejak kaki (Bagian 3.5), ini alat utama untuk membaca posisi penjaga di gelap.
 - **Ikon di atas kepala penjaga**, tetap tampil walaupun penjaga ada di dalam fog:
   - "?" kuning yang terisi sesuai meter (Suspicious / Investigating)
   - "!" merah (Pursuit)
@@ -704,16 +706,24 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
   - Umpan balik: sorotan penjaga menembus fog dan ikon penjaga (5.5).
   - Status 2A:
     - ✔ `src/guard.ts`: persepsi berbasis cahaya, meter, 6 state, tertangkap. `src/nav.ts`: grid 12 u + A* + distance field (dipakai lagi untuk suara di 2B).
-    - ✔ Sorotan senter penjaga digambar di atas fog (resolusi ¼, blur), hanya di area yang berada di garis pandang pemain. Saat mengejar warnanya lebih merah.
+    - ✔ Sorotan senter penjaga terlihat menembus fog, hanya di area yang berada di garis pandang pemain. Saat mengejar warnanya lebih merah. (Di 2B digambar dengan cara yang sama dengan senter pemain.)
     - ✔ Ikon "?" / "!" / "?" abu-abu di atas penjaga, juga di tepi layar kalau penjaga di luar layar. Bar health, layar berkedip merah saat tertangkap, pemain berkedip selama kebal, teks "DIKEJAR!" dan tepi layar merah saat dikejar.
     - ✔ Health 0 → kembali ke awal level (satu-satunya checkpoint).
     - ✔ Uji otomatis `tools/ai_test.cjs` (8 skenario: sorotan, gelap, senter, cahaya lewat pintu, tertangkap, pencarian, checkpoint, penjaga tetap padat).
     - Belum: animasi meraih radio, suara (2B).
-- **2B: Suara dan gerak**
+- **2B: Suara dan gerak** ✔ (prototipe)
   - Suara dengan jarak jalur (5.1 B).
   - Jongkok, sprint + stamina, penalti jalan mundur (4.2).
   - Lingkaran suara (5.5).
-  - **Jalur memutar di level:** saat ini hanya ada satu putaran (koridor–dapur–ruang tamu), dan 7 ruangan lain buntu. Usul: tambah pintu laundry–kamar tidur dan kamar tidur–gudang SE, sehingga sisi timur punya putaran sendiri dan ada putaran besar lewat ruang kerja. Sisi barat tetap buntu (tempat sembunyi, tapi berisiko).
+  - **Jalur memutar di level:** sebelumnya hanya ada satu putaran (koridor–dapur–ruang tamu), dan 7 ruangan lain buntu. Ditambah pintu laundry–kamar tidur dan kamar tidur–gudang SE, sehingga sisi timur punya putaran sendiri (dapur–laundry–kamar tidur–ruang tamu) dan ada putaran besar lewat ruang kerja (koridor–ruang kerja–gudang SE–kamar tidur–ruang tamu). Sisi barat tetap buntu (tempat sembunyi, tapi berisiko).
+  - Status 2B:
+    - ✔ Jongkok (tombol JONGKOK / C), sprint (dorong joystick melewati 1,25× ring / Shift), stamina dengan bar di HUD, penalti 80% saat berjalan mundur atau menyamping sambil melihat sekitar.
+    - ✔ Suara langkah dengan jarak jalur dan faktor lantai. Penjaga mendengar (`Guard.hear`). Lingkaran suara di sekitar pemain.
+    - ✔ Jejak kaki penjaga memakai jarak jalur (dihitung ulang setiap 0,25 detik).
+    - ✔ Dua pintu baru di sisi timur. Kasur dan lampu kamar tidur serta satu peti di gudang SE digeser supaya pintunya bisa dilewati.
+    - ✔ Senter penjaga dan pemain disamakan (lihat 5.5).
+    - ✔ Uji otomatis: `tools/ai_test.cjs` sekarang 13 skenario (ditambah: suara jalan terdengar, jongkok tidak, tembok menghalangi suara, sprint terdengar lebih jauh, stamina habis).
+    - Belum: suara membuka pintu (belum ada pintu), barang jatuh (2C: botol).
 - **2C: Sembunyi, pengalihan, tujuan**
   - Lemari (5.4) dan botol (6.1).
   - **Objektif minimal (dimajukan dari MVP):** kunci di 1 dari 3 titik acak (gudang NW, laundry, gudang SE), lalu keluar lewat pintu utama di ujung utara koridor. Mengambil kunci membuat checkpoint baru.

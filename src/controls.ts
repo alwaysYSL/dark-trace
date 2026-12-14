@@ -10,6 +10,10 @@ export const controls = {
   lookY: 0,
   lookActive: false,
   flashlight: true,
+  /** Crouch toggle (JONGKOK button / C). */
+  crouch: false,
+  /** Sprint request: joystick pushed past the ring (or Shift). */
+  sprint: false,
   // ---- set by the game scene
   /** The guard currently sees (or senses) the player. */
   seen: false,
@@ -17,6 +21,11 @@ export const controls = {
   pursuit: false,
   /** 0..100 (GDD 5.3) */
   health: 100,
+  /** 0..100 (GDD 4.2). exhausted: ran out, sprint is blocked until it recovers to 20. */
+  stamina: 100,
+  exhausted: false,
+  /** The player is sprinting right now (for the joystick highlight). */
+  sprinting: false,
   /** Icon of the guard (world position), for the off-screen edge indicator. Null: no icon. */
   guardIcon: null as GuardIcon | null,
   /** Game clock (s) of the last catch, for the red flash. */

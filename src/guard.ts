@@ -240,6 +240,34 @@ export class Guard {
     return ev;
   }
 
+  /**
+   * A sound reached the guard (path distance within its range, GDD 5.1 B). Quiet sounds make the guard
+   * turn toward them first (Suspicious, then Investigating); loud ones send it straight there.
+   */
+  hear(at: Vec, loud: boolean) {
+    if (this.frozen) return;
+    const G = GUARD;
+    switch (this.state) {
+      case 'pursuit':
+        if (this.seenAgo > 0.2) this.lastSeen = { ...at };   // follows the footsteps it hears
+        break;
+      case 'search':
+        this.searchFocus = { ...at }; this.path = []; this.wait = 0;
+        break;
+      case 'investigating':
+        this.poi = { ...at }; this.walkBack = false; this.wait = 0; this.goTo(this.poi);
+        break;
+      case 'suspicious':
+        this.poi = { ...at };
+        if (loud) this.enter('investigating');
+        break;
+      default:
+        this.poi = { ...at };
+        if (loud) this.enter('investigating');
+        else { this.meter = Math.max(this.meter, G.investigateIfPeak); this.peak = Math.max(this.peak, this.meter); this.enter('suspicious'); }
+    }
+  }
+
   private enter(st: GuardState) {
     const G = GUARD, prev = this.state;
     this.state = st;
