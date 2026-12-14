@@ -7,27 +7,42 @@ import { NavGrid, type Vec } from '../nav';
 import { CharacterRig } from '../rig';
 import { bounds, floorNoise, floorTile, playerStart, props, rooms, RUG_NOISE, walls, type Rect } from '../level';
 import {
-  angleDiff, circlePolygon, conePolygon, pointInPolygon, segmentsFromRects, type Seg,
+  angleDiff, circlePolygon, conePolygon, hasLineOfSight, pointInPolygon, segmentHitsRect, segmentsFromRects, type Seg,
 } from '../visibility';
 
 // ---- tuning (GDD 3.1 / 3.2 / 4.2; C = character width = 64 units) ----
 const VIEW_AREA = 731 * 411;          // world area visible on screen (mockup v3, 16:9)
 const PLAYER_RADIUS = 20;
 const GUARD_RADIUS = GUARD.radius;
-const WALK_SPEED = 200;               // units/s (~3.1 C/s)
+const WALK_SPEED = 130;               // units/s (~2 C/s): a room (~360 u) in ~2.8 s. The joystick is analog.
 // movement modes (GDD 4.1 / 4.2)
-const CROUCH_SPEED = 100;
-const SPRINT_SPEED = 300;
+const CROUCH_SPEED = 70;              // crouched: the speed is locked to this from 55% joystick push
+const CROUCH_FULL_PUSH = 0.55;
+const SPRINT_SPEED = 210;
 const OFF_FACING_MUL = 0.8;           // walking backward / sideways while the look drag is held
 const OFF_FACING_ANGLE = 1.2;         // rad between the walking direction and the facing
 const STAMINA_DRAIN = 20;             // per second of sprinting (~5 s from full)
 const STAMINA_RECOVER = 14;           // per second, after a short pause
 const STAMINA_DELAY = 0.8;
 const STAMINA_RESTART = 20;           // after running out, sprint is possible again from here
-// footstep noise, path distance in units (GDD 5.1 B), times the floor factor
-const STEP_NOISE = { crouch: 96, walk: 256, sprint: 512 };
+// footstep noise (GDD 5.1 B): range = path distance in units, scaled by speed (walking, crouching) and the
+// floor; amount = what one step adds to the guard's detection meter. Below ~30% walking speed the gait
+// plants no steps at all, so a very slow walk is silent (but slow).
+const STEP_NOISE = {
+  crouch: { range: 64, amount: 10 },
+  walk: { range: 224, amount: 20 },
+  sprint: { range: 512, amount: 60 },
+};
 const NOISE_RING_LIFE = 0.55;
-const HEAR_UPDATE = 0.25;             // s between path-distance checks for the guard's footprints
+// the guard's own footsteps, heard by the player with the same rule (walking / running)
+const GUARD_STEP_NOISE = { walk: 224, run: 512 };
+// low cover (GDD 5.4): crouched next to one of these, it blocks the guard's line of sight
+const COVER_SPRITES = new Set(['F1_cardboard_box', 'F2_wooden_crate', 'B1_sofa_3seat', 'B2_sofa_2seat', 'E1_double_bed',
+  'C1_kitchen_counter', 'C2_dining_set', 'B5_tv_stand', 'D1_bathtub', 'E2_wardrobe']);
+const COVER_REACH = 14;               // player edge to cover edge
+// seeing the guard without the flashlight (GDD 5.5): a dark silhouette nearby, the lamp of its flashlight
+const SILHOUETTE_RANGE = 256;         // 4 C, in the player's line of sight
+const SILHOUETTE_ALPHA = 0.55;
 const TURN_SPEED = 12;                // rad/s
 const ACCEL_TAU = 0.05;               // s: start/stop take ~0.15 s instead of being instant
 const PEEK_DISTANCE = 140;            // camera shift while looking around (~2.2 C)
@@ -44,23 +59,24 @@ const KNOCK_TAU = 0.1;
 const SIGHT_RANGE = 1100;             // the guard's light is only seen where the player has a line of sight
 const WARM_SCALE = 0.25;              // warm glow: quarter resolution + blur, so its edges are soft
 const WARM_NEAR = 0.035, WARM_BEAM = 0.13;
-const HEARING_RANGE = 384;            // 6 C: footprints of unseen guards
 const FOOTPRINT_LIFE = 3.2;
 const FOG_SCALE = 0.5;
 const EXPLORED_REVEAL = 0.5;          // how much an explored area is uncovered (0..1)
 
-const D = { floor: 0, prop: 10, guard: 20, warm: 25, fog: 30, trace: 35, wall: 40, player: 45, marker: 50 };
+// the guard is drawn above the fog: how much of it shows is decided by its alpha (light / silhouette)
+const D = { floor: 0, prop: 10, warm: 25, fog: 30, guard: 32, trace: 35, wall: 40, player: 45, glare: 49, marker: 50 };
 
-type Footprint = { x: number; y: number; dir: number; age: number };
+type Footprint = { x: number; y: number; dir: number; age: number; heard: boolean };
 
 export class GameScene extends Phaser.Scene {
   private segs: Seg[] = [];
   private blockers: Rect[] = [];
   private player = { ...playerStart, vx: 0, vy: 0, kx: 0, ky: 0, moveDir: playerStart.face, gait: newGait(), immune: 0, rest: 0 };
   private rugs: Rect[] = [];
+  private cover: Rect[] = [];
+  private glare!: Phaser.GameObjects.Image;
   private noiseRings: { x: number; y: number; r: number; age: number }[] = [];
-  private guardHeard = false;           // the guard's footsteps reach the player (path distance)
-  private hearT = 0;
+
   private playerRig!: CharacterRig;
   private guardRig!: CharacterRig;
   private nav!: NavGrid;
@@ -123,6 +139,7 @@ export class GameScene extends Phaser.Scene {
         const sideways = Math.abs(Math.sin(p.rot)) > 0.7;
         const bw = (sideways ? h : p.w) * 0.85, bh = (sideways ? p.w : h) * 0.85;
         this.blockers.push({ x: p.x - bw / 2, y: p.y - bh / 2, w: bw, h: bh });
+        if (COVER_SPRITES.has(p.sprite)) this.cover.push({ x: p.x - bw / 2, y: p.y - bh / 2, w: bw, h: bh });
       }
     }
 
@@ -137,6 +154,7 @@ export class GameScene extends Phaser.Scene {
     this.iconText = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: '800', fontSize: '22px', color: '#c9a14a' })
       .setOrigin(0.5).setDepth(D.marker + 0.1).setVisible(false).setResolution(2);
     this.alertArrow = this.add.graphics().setDepth(D.marker);
+    this.glare = this.add.image(0, 0, this.makeGlareTexture()).setDepth(D.glare).setBlendMode(Phaser.BlendModes.ADD).setVisible(false);
 
     // walls
     const wg = this.add.graphics().setDepth(D.wall);
@@ -213,6 +231,18 @@ export class GameScene extends Phaser.Scene {
     return key;
   }
 
+  /** Soft warm dot: the lamp of the guard's flashlight. */
+  private makeGlareTexture(): string {
+    const key = 'glare', n = 64;
+    if (this.textures.exists(key)) return key;
+    const t = this.textures.createCanvas(key, n, n)!, ctx = t.getContext();
+    const g = ctx.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
+    g.addColorStop(0, 'rgba(255,244,214,1)'); g.addColorStop(0.18, 'rgba(255,226,170,0.75)');
+    g.addColorStop(0.5, 'rgba(255,200,130,0.18)'); g.addColorStop(1, 'rgba(255,200,130,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, n, n); t.refresh();
+    return key;
+  }
+
   update(_t: number, deltaMs: number) {
     const dt = Math.min(deltaMs / 1000, 0.05);
     this.clock += dt;
@@ -244,13 +274,15 @@ export class GameScene extends Phaser.Scene {
     controls.sprinting = sprinting;
     if (sprinting) { controls.stamina = Math.max(0, controls.stamina - STAMINA_DRAIN * dt); p.rest = 0; }
     else if ((p.rest += dt) > STAMINA_DELAY) controls.stamina = Math.min(100, controls.stamina + STAMINA_RECOVER * dt);
-    let speed = sprinting ? SPRINT_SPEED : controls.crouch ? CROUCH_SPEED : WALK_SPEED;
+    // standing: analog (a small push walks very slowly); crouched: locked to the crouch speed
+    let speed = sprinting ? SPRINT_SPEED : controls.crouch ? CROUCH_SPEED * Math.min(1, mag / CROUCH_FULL_PUSH) : WALK_SPEED * mag;
     if (controls.lookActive && mag > 0.05 && Math.abs(angleDiff(Math.atan2(my, mx), p.face)) > OFF_FACING_ANGLE) speed *= OFF_FACING_MUL;
+    const dx = mag > 1e-3 ? mx / Math.hypot(mx, my) : 0, dy = mag > 1e-3 ? my / Math.hypot(mx, my) : 0;
 
     // velocity eases toward the joystick target, so starts and stops aren't instant
     const ease = 1 - Math.exp(-dt / ACCEL_TAU);
-    p.vx += (mx * speed - p.vx) * ease;
-    p.vy += (my * speed - p.vy) * ease;
+    p.vx += (dx * speed - p.vx) * ease;
+    p.vy += (dy * speed - p.vy) * ease;
     if (Math.hypot(p.vx, p.vy) < 2 && mag < 0.05) { p.vx = 0; p.vy = 0; }
     const x0 = p.x, y0 = p.y;
     // knockback after being caught: decays quickly, adds to the walking velocity
@@ -266,8 +298,10 @@ export class GameScene extends Phaser.Scene {
     const moved = Math.hypot(p.x - x0, p.y - y0);
     const planted = advanceGait(p.gait, moved, dt, Math.min(1, Math.hypot(p.vx, p.vy) / WALK_SPEED));
     if (planted) {
-      const r = STEP_NOISE[sprinting ? 'sprint' : controls.crouch ? 'crouch' : 'walk'] * this.floorNoiseAt(p.x, p.y);
-      this.makeNoise(p.x, p.y, r, sprinting);
+      const v = Math.hypot(p.vx, p.vy);
+      const n = STEP_NOISE[sprinting ? 'sprint' : controls.crouch ? 'crouch' : 'walk'];
+      const k = sprinting ? 1 : Math.min(1, v / (controls.crouch ? CROUCH_SPEED : WALK_SPEED));
+      this.makeNoise(p.x, p.y, n.range * k * this.floorNoiseAt(p.x, p.y), n.amount);
     }
     // direction of travel for the legs: it differs from the facing while the look drag is held
     if (moved / dt > 10) p.moveDir = Math.atan2(p.y - y0, p.x - x0);
@@ -321,9 +355,15 @@ export class GameScene extends Phaser.Scene {
       player: { x: p.x, y: p.y }, playerRadius: PLAYER_RADIUS,
       flashlight: controls.flashlight, crouch: controls.crouch,
       lightSamples: this.lightSamples, immune: p.immune > 0,
+      concealedFrom: (gx, gy) => this.concealedFrom(gx, gy),
     };
     const ev = g.update(dt, senses);
-    if (ev.planted) this.footprints.push({ ...ev.planted, age: 0 });
+    if (ev.planted) {
+      // the player hears the guard's steps with the same rule as the guard hears the player's
+      const f = ev.planted, range = GUARD_STEP_NOISE[g.state === 'pursuit' ? 'run' : 'walk'] * this.floorNoiseAt(f.x, f.y);
+      const heard = this.nav.distanceAt(this.nav.distanceField(f.x, f.y, range), p.x, p.y) <= range;
+      this.footprints.push({ ...f, age: 0, heard });
+    }
     if (ev.caught) this.onCaught();
   }
 
@@ -364,11 +404,27 @@ export class GameScene extends Phaser.Scene {
    * A sound at (x, y) that carries `range` units along walkable paths (GDD 5.1 B): it doesn't go
    * through walls, only around them through doors. The guard hears it if the path to it is short enough.
    */
-  private makeNoise(x: number, y: number, range: number, loud: boolean) {
+  private makeNoise(x: number, y: number, range: number, amount: number) {
+    if (range < 4) return;
     this.noiseRings.push({ x, y, r: range, age: 0 });
     const g = this.guard;
-    const field = this.nav.distanceField(x, y, range);
-    if (this.nav.distanceAt(field, g.x, g.y) <= range) g.hear({ x, y }, loud);
+    const d = this.nav.distanceAt(this.nav.distanceField(x, y, range), g.x, g.y);
+    if (d <= range) g.hear({ x, y }, amount, d);
+  }
+
+  /** Low cover next to the crouched player, between the player and (gx, gy) (GDD 5.4). */
+  private concealedFrom(gx: number, gy: number) {
+    const c = this.coverNear();
+    return c.some((r) => segmentHitsRect(gx, gy, this.player.x, this.player.y, r));
+  }
+
+  private coverNear(): Rect[] {
+    if (!controls.crouch) return [];
+    const p = this.player, reach = PLAYER_RADIUS + COVER_REACH;
+    return this.cover.filter((r) => {
+      const cx = Phaser.Math.Clamp(p.x, r.x, r.x + r.w), cy = Phaser.Math.Clamp(p.y, r.y, r.y + r.h);
+      return Math.hypot(p.x - cx, p.y - cy) <= reach;
+    });
   }
 
   private say(text: string) { controls.message = text; controls.messageAt = this.clock; }
@@ -454,7 +510,13 @@ export class GameScene extends Phaser.Scene {
 
   private updateDetection() {
     const p = this.player, g = this.guard;
-    g.alpha = Phaser.Math.Linear(g.alpha, this.inLight(g.x, g.y) ? 1 : 0, 0.25);
+    // visible: fully in the player's light; a dark silhouette nearby in the line of sight (its own lamp
+    // lights it a little); otherwise hidden. The lamp itself is seen from anywhere in the line of sight.
+    const dist = Math.hypot(g.x - p.x, g.y - p.y);
+    const los = dist < SIGHT_RANGE && hasLineOfSight(this.segs, p.x, p.y, g.x, g.y);
+    const want = this.inLight(g.x, g.y) ? 1 : los && dist < SILHOUETTE_RANGE + GUARD_RADIUS ? SILHOUETTE_ALPHA : 0;
+    g.alpha = Phaser.Math.Linear(g.alpha, want, 0.25);
+    this.updateGlare();
     controls.seen = g.perception.sees;
     controls.pursuit = g.state === 'pursuit';
 
@@ -471,6 +533,17 @@ export class GameScene extends Phaser.Scene {
     }
   }
 
+  /** The lamp of the guard's flashlight: brighter (and bigger) when it points at the player. */
+  private updateGlare() {
+    const p = this.player, g = this.guard, lamp = this.guardRig.lamp;
+    const vis = !!lamp && Math.hypot(lamp.x - p.x, lamp.y - p.y) < SIGHT_RANGE && hasLineOfSight(this.segs, p.x, p.y, lamp.x, lamp.y);
+    this.glare.setVisible(vis);
+    if (!vis || !lamp) return;
+    const toward = Math.max(0, Math.cos(angleDiff(Math.atan2(p.y - g.y, p.x - g.x), g.face)));
+    const f = toward ** 3;
+    this.glare.setPosition(lamp.x, lamp.y).setDisplaySize(20 + 26 * f, 20 + 26 * f).setAlpha(0.45 + 0.55 * f);
+  }
+
   private updateCharacters(dt = 0) {
     const p = this.player, g = this.guard;
     this.playerRig.update(p.x, p.y, p.face, { gait: p.gait, flashlightUp: controls.flashlight, moveDir: p.moveDir, dt, crouch: controls.crouch });
@@ -478,6 +551,8 @@ export class GameScene extends Phaser.Scene {
     this.playerRig.setAlpha(p.immune > 0 && Math.sin(this.clock * 30) > 0 ? 0.55 : 1);
     this.guardRig.update(g.x, g.y, g.face, { gait: g.gait, flashlightUp: true, dt });
     this.guardRig.setAlpha(g.alpha);
+    // silhouette: dark when it is not in the player's light
+    this.guardRig.setShade(Phaser.Math.Clamp((g.alpha - SILHOUETTE_ALPHA) / (1 - SILHOUETTE_ALPHA), 0, 1));
     this.drawGuardIcon();
   }
 
@@ -519,15 +594,13 @@ export class GameScene extends Phaser.Scene {
       tg.lineStyle(1.5, 0xd8d4c8, 0.24 * (1 - t)).strokeCircle(n.x, n.y, n.r * (0.75 + 0.25 * t));
     }
 
-    // footprints are only shown while the guard is unseen but within hearing range (path distance)
-    if ((this.hearT -= dt) <= 0) {
-      this.hearT = HEAR_UPDATE;
-      const field = this.nav.distanceField(p.x, p.y, HEARING_RANGE);
-      this.guardHeard = this.nav.distanceAt(field, g.x, g.y) <= HEARING_RANGE;
-    }
-    const heard = g.alpha < 0.5 && this.guardHeard;
-    if (!heard) return;
+    // low cover next to the crouched player: faint outline (GDD 5.4)
+    for (const r of this.coverNear()) tg.lineStyle(2, 0x5f93a8, 0.55).strokeRoundedRect(r.x - 3, r.y - 3, r.w + 6, r.h + 6, 6);
+
+    // footprints of the guard's steps the player heard, while the guard is not clearly visible
+    if (g.alpha >= 0.5) return;
     for (const f of this.footprints) {
+      if (!f.heard) continue;
       const a = 0.85 * (1 - f.age / FOOTPRINT_LIFE);
       const c = Math.cos(f.dir), s = Math.sin(f.dir);
       tg.fillStyle(0xc9a14a, a);
@@ -541,7 +614,7 @@ export class GameScene extends Phaser.Scene {
       tg.closePath(); tg.fillPath();
       tg.fillCircle(f.x - c * 9, f.y - s * 9, 3.6);
     }
-    const lastStep = this.footprints[this.footprints.length - 1];
+    const lastStep = this.footprints[this.footprints.length - 1]?.heard ? this.footprints[this.footprints.length - 1] : null;
     if (lastStep) {
       const t = this.clock % 1;
       tg.lineStyle(1.6, 0xc9a14a, 0.6 * (1 - t));

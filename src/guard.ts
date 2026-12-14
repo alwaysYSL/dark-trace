@@ -24,7 +24,12 @@ export const GUARD = {
   suspiciousTime: 2.5, lookAround: 3,
   pursuitLose: 2, searchTime: 12, searchRadius: 256, searchPoints: 3, searchLook: 1.5,
   alertTime: 30, alertWait: 1.2,
-  speed: { patrol: 120, investigate: 150, pursuit: 220 },
+  speed: { patrol: 85, investigate: 105, pursuit: 160 },
+  // hearing (GDD 5.1 B): each footstep that reaches the guard adds to the meter
+  hearCap: 70,                          // sounds alone never start a pursuit
+  hearClose: 96, hearCloseMul: 2,       // steps within 1.5 C count double
+  glanceTime: 1.1,                      // a single quiet sound: the guard only turns its head
+  coverSeeOver: 64,                     // a guard this close (edge to edge) looks over low cover
   catchReach: 12,                       // edge to edge, while in pursuit
   stun: 0.8,
 };
@@ -38,6 +43,8 @@ export type Senses = {
   lightSamples: Vec[];
   /** the player can't be caught right now (just caught, or not in play) */
   immune: boolean;
+  /** crouched behind low cover, as seen from (x, y): the cover blocks the line of sight */
+  concealedFrom?: (x: number, y: number) => boolean;
 };
 
 export type Perception = { sees: boolean; rate: number; close: boolean; light: Vec | null };
@@ -72,6 +79,8 @@ export class Guard {
   private poi: Vec = { x: 0, y: 0 };
   private searchQueue: Vec[] = [];
   private searchFocus: Vec | null = null;   // something seen while searching: check it first
+  private glanceT = 0;
+  private glanceAt: Vec = { x: 0, y: 0 };
   private stunT = 0;
   private alertT = 0;
   private walkBack = false;        // investigating: arrived, looking around
@@ -81,7 +90,7 @@ export class Guard {
   reset() {
     Object.assign(this, { x: patrol[0].x, y: patrol[0].y, face: 0, speed: 0, state: 'patrol', meter: 0, peak: 0, target: 1, wait: 0 });
     this.gait = newGait();
-    this.path = []; this.seenAgo = 99; this.stunT = 0; this.alertT = 0; this.searchQueue = [];
+    this.path = []; this.seenAgo = 99; this.stunT = 0; this.alertT = 0; this.searchQueue = []; this.glanceT = 0;
   }
 
   /** What the guard notices this frame (GDD 5.1 A). Light, not just the view cone, decides the range. */
@@ -91,7 +100,8 @@ export class Guard {
     const ang = Math.abs(angleDiff(Math.atan2(dy, dx), this.face));
     const pad = Math.atan2(s.playerRadius, Math.max(dist, 1));   // the player is a disc, not a point
     let los: boolean | null = null;
-    const sight = () => (los ??= hasLineOfSight(this.segs, this.x, this.y, s.player.x, s.player.y));
+    const covered = () => gap > G.coverSeeOver && !!s.concealedFrom?.(this.x, this.y);
+    const sight = () => (los ??= hasLineOfSight(this.segs, this.x, this.y, s.player.x, s.player.y) && !covered());
     let rate = 0, close = false;
     if (ang < G.beamHalf + pad && dist < G.beamRange + s.playerRadius && sight()) {
       const t = Math.min(1, Math.max(0, (dist - G.beamNear) / (G.beamRange - G.beamNear)));
@@ -150,6 +160,11 @@ export class Guard {
       case 'patrol':
       case 'alert': {
         if (this.state === 'alert' && (this.alertT -= dt) <= 0) this.state = 'patrol';
+        if (this.glanceT > 0) {
+          this.glanceT -= dt;
+          faceTo = Math.atan2(this.glanceAt.y - this.y, this.glanceAt.x - this.x);
+          break;   // stops for a moment
+        }
         if (this.hold) break;
         if (this.lookAround(dt)) break;
         const wp = patrol[this.target];
@@ -217,7 +232,7 @@ export class Guard {
     }
 
     // ---- movement along the path
-    if (this.state === 'suspicious') want = 0;
+    if (this.state === 'suspicious' || (this.glanceT > 0 && (this.state === 'patrol' || this.state === 'alert'))) want = 0;
     this.speed += (want - this.speed) * (1 - Math.exp(-dt / 0.12));
     let step = 0;
     const node = this.path[0];
@@ -241,31 +256,34 @@ export class Guard {
   }
 
   /**
-   * A sound reached the guard (path distance within its range, GDD 5.1 B). Quiet sounds make the guard
-   * turn toward them first (Suspicious, then Investigating); loud ones send it straight there.
+   * A footstep or another sound reached the guard (path distance within its range, GDD 5.1 B).
+   * `amount` is added to the detection meter (doubled when close), up to hearCap: one quiet step only
+   * makes the guard turn its head, two or three in a row make it suspicious and then come to look,
+   * a loud sound (sprinting, breaking glass) sends it straight there.
    */
-  hear(at: Vec, loud: boolean) {
+  hear(at: Vec, amount: number, pathDist: number) {
     if (this.frozen) return;
     const G = GUARD;
+    const add = amount * (pathDist <= G.hearClose ? G.hearCloseMul : 1);
     switch (this.state) {
       case 'pursuit':
         if (this.seenAgo > 0.2) this.lastSeen = { ...at };   // follows the footsteps it hears
-        break;
+        return;
       case 'search':
         this.searchFocus = { ...at }; this.path = []; this.wait = 0;
-        break;
+        return;
       case 'investigating':
         this.poi = { ...at }; this.walkBack = false; this.wait = 0; this.goTo(this.poi);
-        break;
-      case 'suspicious':
-        this.poi = { ...at };
-        if (loud) this.enter('investigating');
-        break;
-      default:
-        this.poi = { ...at };
-        if (loud) this.enter('investigating');
-        else { this.meter = Math.max(this.meter, G.investigateIfPeak); this.peak = Math.max(this.peak, this.meter); this.enter('suspicious'); }
+        return;
     }
+    if (this.meter < G.hearCap) this.meter = Math.min(G.hearCap, this.meter + add);
+    this.peak = Math.max(this.peak, this.meter);
+    this.poi = { ...at };
+    this.seenAgo = Math.min(this.seenAgo, 0);   // the meter does not start decaying right away
+    if (this.meter >= G.investigateIfPeak) { this.enter('investigating'); return; }
+    if (this.state === 'suspicious') return;
+    if (this.meter >= G.suspicious) { this.enter('suspicious'); return; }
+    this.glanceT = G.glanceTime; this.glanceAt = { ...at };
   }
 
   private enter(st: GuardState) {
