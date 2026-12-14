@@ -7,11 +7,12 @@ import { type Gait } from './gait';
 
 type PartImg = { key: string; origin: number[]; size: number[] };
 type ArmData = { upper: PartImg; lower: PartImg; shoulder: number[]; upperAngle: number; lowerAngle: number; upperLen: number; lowerLen: number };
+type HangData = { upper: PartImg; lower: PartImg; hand: PartImg; shoulder: number[]; elbow: number[]; wrist: number[] };
 type CharData = {
   parts: { torso: PartImg & { pos: number[] }; head: PartImg & { pos: number[] } };
   arms: { L: ArmData; R: ArmData };
   boot: PartImg & { length: number }; trousers: PartImg & { length: number };
-  hang: { L: PartImg & { pos: number[] }; R: PartImg & { pos: number[] } };
+  hang: { L: HangData; R: HangData };
 };
 const data = rigData as unknown as { pxPerUnit: number; characters: Record<'P' | 'G', CharData>; items: Record<string, PartImg> };
 
@@ -22,8 +23,16 @@ export type Vec = { x: number; y: number };
 const HIP = { x: -3, y: 6.5 };       // hip joint, y mirrored per side
 const FOOT_SWING = 21;               // matches the step length in gait.ts
 const FOOT_SPREAD = 7.5;
-const HANG_BASE = 1.0;               // hanging arm length factor at rest (fist registered onto the relaxed pose)
-const HANG_SWING = 0.25;             // +/- length change while walking: forward swing = longer
+// empty hands: hanging arm (upper arm, forearm, cuff + fist). At rest it matches the relaxed pose.
+const HANG_FWD = 5;                  // wrist moves this far forward at the front of the swing
+const HANG_BACK = 3.8;               // ... and this far back at the back of the swing
+const HANG_IN = 1.2;                 // wrist moves slightly in toward the body when it swings forward
+const HANG_ELBOW_FOLLOW = 0.45;      // the elbow moves this fraction of the wrist offset
+// At the ends of the swing the hand rises toward the camera, so from above it looks bigger
+// (like the hands holding the flashlight). Height ~ 1 - cos(angle), i.e. ~ swing^2.
+const HAND_LIFT_FWD = 0.24;          // hand scale +24% at the front of the swing
+const HAND_LIFT_BACK = 0.1;          // +10% at the back (the hand rises less behind the body)
+const FOREARM_LIFT = 0.45;           // forearm widens by this fraction of the hand lift (wrist end rises)
 // two-handed flashlight grip in front of the chest (like the original sprite)
 const GRIP_R = { x: 23, y: 3 };
 const GRIP_L = { x: 21.5, y: -2.5 };
@@ -45,7 +54,7 @@ export class CharacterRig {
   private arm: Record<'L' | 'R', { up: Phaser.GameObjects.Image; lo: Phaser.GameObjects.Image; d: ArmData }>;
   private legs: { tr: Phaser.GameObjects.Image; boot: Phaser.GameObjects.Image }[] = [];
   private held: Phaser.GameObjects.Image | null = null;
-  private hang: Record<'L' | 'R', Phaser.GameObjects.Image>;
+  private hang: Record<'L' | 'R', { up: Phaser.GameObjects.Image; lo: Phaser.GameObjects.Image; hand: Phaser.GameObjects.Image }>;
   private radio: Phaser.GameObjects.Image | null = null;
   private d: CharData;
 
@@ -64,7 +73,8 @@ export class CharacterRig {
       R: { lo: img(this.d.arms.R.lower, 4), up: img(this.d.arms.R.upper, 5), d: this.d.arms.R },
     };
     this.torso = img(this.d.parts.torso, 6);
-    this.hang = { L: img(this.d.hang.L, 6.5), R: img(this.d.hang.R, 6.5) };
+    const hangImgs = (h: HangData) => ({ up: img(h.upper, 6.3), lo: img(h.lower, 6.5), hand: img(h.hand, 6.7) });
+    this.hang = { L: hangImgs(this.d.hang.L), R: hangImgs(this.d.hang.R) };
     if (opts.radio) this.radio = img(data.items.I3_radio, 7);
     this.head = img(this.d.parts.head, 8);
   }
@@ -119,7 +129,7 @@ export class CharacterRig {
     const up = pose.flashlightUp;
     for (const side of ['L', 'R'] as const) {
       this.arm[side].up.setVisible(up); this.arm[side].lo.setVisible(up);
-      this.hang[side].setVisible(!up);
+      for (const im of Object.values(this.hang[side])) im.setVisible(!up);
     }
     if (up) {
       this.solveArm('L', pose.leftHand ?? GRIP_L, bodyRot, place);
@@ -128,10 +138,9 @@ export class CharacterRig {
     } else {
       if (this.held) this.held.setVisible(false);
       (['L', 'R'] as const).forEach((side, i) => {
-        const h = this.d.hang[side], im = this.hang[side];
-        const k = HANG_BASE + (i ? -1 : 1) * ph * HANG_SWING * amp;   // opposite to the leg on that side
-        place(im, { x: h.pos[0], y: h.pos[1] }, bodyRot, 0);
-        im.setDisplaySize(h.size[0] * k, h.size[1]);
+        // swing: +1 = front of the swing, -1 = back; opposite to the leg on that side
+        const sw = (i ? -1 : 1) * ph * amp;
+        this.hangArm(side, sw, bodyRot, place);
       });
     }
 
@@ -139,6 +148,36 @@ export class CharacterRig {
     if (this.radio) place(this.radio, { x: -2, y: this.d.arms.L.shoulder[1] * 0.62 }, bodyRot, -0.25);
     const hp = this.d.parts.head.pos;
     place(this.head, { x: hp[0], y: hp[1] }, face + sway * 0.4, 0);
+  }
+
+  /**
+   * Empty hand hanging at the side. Upper arm pivots at the shoulder, forearm at the elbow,
+   * cuff + fist at the wrist. Swinging moves the wrist forward/back; at both ends of the swing
+   * the hand is higher (closer to the camera), so the hand and the wrist end of the forearm grow.
+   */
+  private hangArm(side: 'L' | 'R', sw: number, rot: number, place: (im: Phaser.GameObjects.Image, p: Vec, rot: number, lr: number) => void) {
+    const h = this.d.hang[side], im = this.hang[side];
+    const f = Math.max(sw, 0), b = Math.max(-sw, 0);
+    const inward = -Math.sign(h.wrist[1]);
+    const dx = f * HANG_FWD - b * HANG_BACK, dy = inward * f * HANG_IN;
+    const S = { x: h.shoulder[0], y: h.shoulder[1] };
+    const E0 = { x: h.elbow[0], y: h.elbow[1] }, W0 = { x: h.wrist[0], y: h.wrist[1] };
+    const E = { x: E0.x + dx * HANG_ELBOW_FOLLOW, y: E0.y + dy * HANG_ELBOW_FOLLOW };
+    const W = { x: W0.x + dx, y: W0.y + dy };
+    const lift = 1 + HAND_LIFT_FWD * f * f + HAND_LIFT_BACK * b * b;
+    const ang = (a: Vec, c: Vec) => Math.atan2(c.y - a.y, c.x - a.x);
+    const len = (a: Vec, c: Vec) => Math.hypot(c.x - a.x, c.y - a.y);
+
+    const upRot = ang(S, E) - ang(S, E0);
+    place(im.up, S, rot, upRot);
+    im.up.setDisplaySize(h.upper.size[0] * len(S, E) / len(S, E0), h.upper.size[1]);
+
+    const loRot = ang(E, W) - ang(E0, W0);
+    place(im.lo, E, rot, loRot);
+    im.lo.setDisplaySize(h.lower.size[0] * len(E, W) / len(E0, W0), h.lower.size[1] * (1 + (lift - 1) * FOREARM_LIFT));
+
+    place(im.hand, W, rot, loRot);
+    im.hand.setDisplaySize(h.hand.size[0] * lift, h.hand.size[1] * lift);
   }
 
   /**
