@@ -280,11 +280,11 @@ Kegelapan adalah pilar DARK TRACE, jadi deteksi visual ditentukan oleh **cahaya*
 | Di dalam **sorotan senter penjaga** (±0,3 rad × 340 u) | 340 u (5,3 C) | 150 dekat (≤ 2 C), turun ke 60 di ujung sorotan |
 | Di kerucut pandang penjaga (±0,9 rad) di luar sorotan, **senter pemain menyala** | 300 u | 70 |
 | Di kerucut pandang, di luar sorotan, **senter mati** (gelap) | 96 u (1,5 C), jongkok 64 u (1 C) | 45 |
-| Di arah mana pun (termasuk di belakang penjaga) | 40 u (±0,6 C) | Langsung Suspicious |
+| Di arah mana pun (termasuk di belakang penjaga) | 40 u antar tepi badan (±0,6 C) | Langsung Suspicious |
 
 - Semua kondisi butuh *line of sight* (dinding menghalangi, furnitur tidak).
 - Jongkok mengalikan laju meter ×0,6.
-- **Sorotan senter pemain terlihat penjaga.** Kalau ujung sorotan senter pemain (cahaya yang mengenai dinding atau lantai) berada di kerucut pandang penjaga dalam jarak 400 u dan terlihat (LOS), penjaga menjadi Suspicious dan menoleh ke arah sumber cahaya, walaupun pemain sendiri di luar pandangan. Ini yang membuat menyalakan senter benar-benar berisiko.
+- **Sorotan senter pemain terlihat penjaga.** Kalau ujung sorotan senter pemain (cahaya yang mengenai dinding atau lantai) berada di kerucut pandang penjaga dalam jarak 400 u dan terlihat (LOS), meter naik 30/detik sampai paling tinggi 60, jadi penjaga menjadi Suspicious dan menoleh ke cahaya itu, walaupun pemain sendiri di luar pandangan. Kalau cahaya masih terlihat setelah 2,5 detik, penjaga mendatangi titik itu (Investigating). Ini yang membuat menyalakan senter benar-benar berisiko. Titik yang diperiksa: 9 garis di sorotan senter pemain, masing-masing di ujung (cahaya di dinding) dan di tengah (cahaya di lantai).
 - **Meter deteksi** 0–100 per penjaga. Turun 25/detik setelah 0,6 detik tidak melihat pemain.
   - **35** → Suspicious: penjaga berhenti dan menoleh ke titik yang dilihatnya.
   - **100** → Pursuit.
@@ -341,16 +341,16 @@ Catatan desain: musuh tidak boleh langsung mengetahui posisi pemain setelah kehi
 
 Perpindahan state [USULAN Phase 2]:
 - **Patrol → Suspicious:** meter ≥ 35, pemain dirasakan dari jarak dekat, atau penjaga melihat sorotan senter pemain. Penjaga berhenti dan menoleh selama 2,5 detik.
-- **Suspicious → Investigating:** meter turun ke 0, tapi penjaga sempat melihat sesuatu (meter pernah ≥ 50) atau mendengar suara. Penjaga berjalan ke titik itu (150 u/s), melihat sekeliling 3 detik, lalu kembali patroli.
+- **Suspicious → Investigating:** setelah 2,5 detik meter masih ≥ 50 (misalnya cahaya senter pemain terus terlihat), atau meter turun ke 0 tapi sempat ≥ 50, atau penjaga mendengar suara (2B). Penjaga berjalan ke titik itu (150 u/s), melihat sekeliling 3 detik, lalu kembali patroli.
 - **→ Pursuit:** meter 100. Penjaga mengejar ke posisi pemain yang **terlihat terakhir** (220 u/s), bukan posisi asli pemain.
 - **Pursuit → Search:** pemain tidak terlihat selama 2 detik. Penjaga ke posisi terakhir, lalu memeriksa 3 titik acak dalam radius jalur 4 C selama ±12 detik.
 - **Search → Alert → Patrol:** penjaga kembali ke rute, tapi selama 30 detik laju meter ×1,3 dan penjaga lebih sering berhenti untuk melihat sekeliling.
-- Animasi: saat Suspicious penjaga meraih radio di bahu (rig, Bagian 4.1b).
+- Animasi: saat Suspicious penjaga meraih radio di bahu (rig, Bagian 4.1b). Belum dibuat di 2A.
 
 ### 5.3 Tertangkap & Konsekuensi [DIKUNCI]
 
 - Pemain **tidak bisa melawan** (Bagian 18, keputusan 1).
-- Nilai awal [USULAN Phase 2]: health 100. Tertangkap = jarak ≤ 34 u saat Pursuit. Pemain terdorong 60 u menjauh, penjaga tertegun 0,8 detik, pemain kebal 1,5 detik.
+- Nilai awal [USULAN Phase 2]: health 100. Tertangkap = jarak antar tepi badan ≤ 12 u saat Pursuit (penjaga menjangkau). Pemain terdorong 60 u menjauh, penjaga tertegun 0,8 detik, pemain kebal 1,5 detik.
 - Saat penjaga dalam state Pursuit menjangkau pemain, pemain **tertangkap**: health berkurang (nilai awal: 35), pemain terdorong lepas, lalu mendapat jeda singkat tanpa bisa tertangkap lagi (sekitar 1,5 detik) untuk kabur.
 - Penjaga tetap di state Pursuit. Jika pemain berhasil memutus garis pandang dan bersembunyi, penjaga masuk ke Search.
 - **Health 0** → pemain kembali ke **checkpoint terakhir**.
@@ -697,11 +697,18 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
 - ✔ Tambahan dari Bagian 3.5: jejak kaki penjaga muncul saat penjaga tidak terlihat tapi berada dalam jangkauan dengar (6 C). Untuk sementara jarak dihitung garis lurus. Jarak berdasarkan jalur menyusul bersama sound detection di Phase 2.
 
 **Phase 2 — Stealth Mechanics** (dipecah jadi 3 PR, disepakati setelah review mekanik)
-- **2A: Penjaga bereaksi**
+- **2A: Penjaga bereaksi** ✔ (prototipe)
   - Aturan cahaya (Bagian 5.1 A), meter deteksi, state penjaga (5.2).
   - Grid navigasi + pathfinding A*.
   - Tertangkap + health + checkpoint di awal level (5.3).
   - Umpan balik: sorotan penjaga menembus fog dan ikon penjaga (5.5).
+  - Status 2A:
+    - ✔ `src/guard.ts`: persepsi berbasis cahaya, meter, 6 state, tertangkap. `src/nav.ts`: grid 12 u + A* + distance field (dipakai lagi untuk suara di 2B).
+    - ✔ Sorotan senter penjaga digambar di atas fog (resolusi ¼, blur), hanya di area yang berada di garis pandang pemain. Saat mengejar warnanya lebih merah.
+    - ✔ Ikon "?" / "!" / "?" abu-abu di atas penjaga, juga di tepi layar kalau penjaga di luar layar. Bar health, layar berkedip merah saat tertangkap, pemain berkedip selama kebal, teks "DIKEJAR!" dan tepi layar merah saat dikejar.
+    - ✔ Health 0 → kembali ke awal level (satu-satunya checkpoint).
+    - ✔ Uji otomatis `tools/ai_test.cjs` (8 skenario: sorotan, gelap, senter, cahaya lewat pintu, tertangkap, pencarian, checkpoint, penjaga tetap padat).
+    - Belum: animasi meraih radio, suara (2B).
 - **2B: Suara dan gerak**
   - Suara dengan jarak jalur (5.1 B).
   - Jongkok, sprint + stamina, penalti jalan mundur (4.2).

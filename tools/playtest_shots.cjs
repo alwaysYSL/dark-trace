@@ -54,7 +54,8 @@ function serveDist() {
   const place = (p, g) => page.evaluate(([p, g]) => {
     const s = window.game.scene.getScene('Game');
     Object.assign(s.player, p);
-    Object.assign(s.guard, g, { wait: 0, alpha: 0 });
+    s.guard.reset();
+    Object.assign(s.guard, g, { wait: 0, alpha: 0, frozen: false });
     s.footprints = [];
     s.cameras.main.centerOn(p.x, p.y);
   }, [p, g]);
@@ -79,7 +80,7 @@ function serveDist() {
 
   // Scenario: walk into the guard -> the player must not pass through
   await place({ x: 180, y: 520, face: -Math.PI / 2 }, { x: 180, y: 340, face: Math.PI / 2, target: 6, wait: 0 });
-  await page.evaluate(() => { const s = window.game.scene.getScene('Game'); s.guard.wait = 30; s.guard.waitFace = Math.PI / 2; });
+  await page.evaluate(() => { window.game.scene.getScene('Game').guard.frozen = true; });   // stands still, ignores the player
   await hold(['KeyW'], 4000);
   const blocked = await page.evaluate(() => { const s = window.game.scene.getScene('Game'); return { py: Math.round(s.player.y), gy: Math.round(s.guard.y) }; });
   console.log('walk into guard:', JSON.stringify(blocked), blocked.py - blocked.gy >= 41 ? 'OK (blocked)' : 'FAIL (passed through)');

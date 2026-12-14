@@ -9,6 +9,8 @@ const JOY_GRAB = 1.6;      // touches within 1.6x the ring radius grab the joyst
 const LOOK_R = 80;         // drag distance for a full look / peek
 const BTN_R = 47;          // secondary button radius
 const TEXT = '#d8d4c8';
+const HUD = 1.25;          // HUD scale (mockup v3)
+const ICON_COL = { '?': 0xc9a14a, '!': 0xb5473f, search: 0x9a978f } as const;
 
 export class UIScene extends Phaser.Scene {
   private u = 1;
@@ -25,6 +27,11 @@ export class UIScene extends Phaser.Scene {
   private objectiveBg!: Phaser.GameObjects.Graphics;
   private seenText!: Phaser.GameObjects.Text;
   private seenEdge!: Phaser.GameObjects.Graphics;
+  private hud!: Phaser.GameObjects.Graphics;
+  private healthLabel!: Phaser.GameObjects.Text;
+  private edgeIcon!: Phaser.GameObjects.Graphics;
+  private edgeText!: Phaser.GameObjects.Text;
+  private message!: Phaser.GameObjects.Text;
   private hint!: Phaser.GameObjects.Text;
   private fps!: Phaser.GameObjects.Text;
   private fullBtn!: Phaser.GameObjects.Text;
@@ -36,9 +43,14 @@ export class UIScene extends Phaser.Scene {
     this.seenEdge = this.add.graphics();
     this.joyRing = this.add.graphics();
     this.objectiveBg = this.add.graphics();
-    this.objective = this.add.text(0, 0, 'Jelajahi apartemen. Jangan sampai terlihat penjaga.', { fontFamily: 'sans-serif', fontStyle: '600', color: TEXT }).setOrigin(0.5);
-    this.seenText = this.add.text(0, 0, 'TERLIHAT!', { fontFamily: 'sans-serif', fontStyle: 'bold', color: '#d04a3f' }).setOrigin(0.5).setVisible(false);
-    this.hint = this.add.text(0, 0, 'Prototipe Phase 1 · kiri: gerak · kanan: geser untuk melihat · WASD + mouse · F: senter', { fontFamily: 'sans-serif', color: 'rgba(216,212,200,0.55)' }).setOrigin(0, 1);
+    this.objective = this.add.text(0, 0, 'Jelajahi apartemen. Jangan sampai tertangkap penjaga.', { fontFamily: 'sans-serif', fontStyle: '600', color: TEXT }).setOrigin(0.5);
+    this.seenText = this.add.text(0, 0, 'DIKEJAR!', { fontFamily: 'sans-serif', fontStyle: 'bold', color: '#d04a3f' }).setOrigin(0.5).setVisible(false);
+    this.hud = this.add.graphics();
+    this.healthLabel = this.add.text(0, 0, 'HEALTH', { fontFamily: 'sans-serif', fontStyle: '600', color: TEXT }).setOrigin(0, 1);
+    this.edgeIcon = this.add.graphics();
+    this.edgeText = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: '800', color: '#c9a14a' }).setOrigin(0.5).setVisible(false);
+    this.message = this.add.text(0, 0, '', { fontFamily: 'sans-serif', fontStyle: 'bold', color: TEXT, stroke: '#000000', strokeThickness: 5 }).setOrigin(0.5).setAlpha(0);
+    this.hint = this.add.text(0, 0, 'Prototipe Phase 2A · kiri: gerak · kanan: geser untuk melihat · WASD + mouse · F: senter', { fontFamily: 'sans-serif', color: 'rgba(216,212,200,0.55)' }).setOrigin(0, 1);
     this.fps = this.add.text(0, 0, '', { fontFamily: 'monospace', color: 'rgba(216,212,200,0.55)' }).setOrigin(1, 1);
     this.fullBtn = this.add.text(0, 0, '⛶', { fontFamily: 'sans-serif', color: TEXT }).setOrigin(1, 0).setInteractive({ useHandCursor: true });
     this.fullBtn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, () => this.scale.toggleFullscreen());
@@ -75,6 +87,9 @@ export class UIScene extends Phaser.Scene {
     const ow = this.objective.width + 40 * u, oh = 48 * u;
     this.objectiveBg.clear().fillStyle(0x000000, 0.5).fillRoundedRect(W / 2 - ow / 2, 42 * u - oh / 2, ow, oh, 10 * u);
     this.seenText.setFontSize(fs(30)).setPosition(W / 2, 100 * u);
+    this.healthLabel.setFontSize(fs(12 * HUD)).setPosition(28 * HUD * u, (34 - 5) * HUD * u);
+    this.edgeText.setFontSize(fs(24));
+    this.message.setFontSize(fs(26)).setPosition(W / 2, H * 0.32);
     this.hint.setFontSize(fs(13)).setPosition(24 * u, H - 12 * u);
     this.fps.setFontSize(fs(13)).setPosition(W - 24 * u, H - 12 * u);
     this.fullBtn.setFontSize(fs(34)).setPosition(W - 24 * u, 14 * u);
@@ -137,6 +152,33 @@ export class UIScene extends Phaser.Scene {
     }
   }
 
+  /** Guard icon at the screen edge when the guard is off-screen (GDD 5.5). */
+  private drawEdgeIcon() {
+    const ic = controls.guardIcon, g = this.edgeIcon.clear();
+    this.edgeText.setVisible(false);
+    if (!ic) return;
+    const cam = this.scene.get('Game').cameras.main, u = this.u;
+    const { width: W, height: H } = this.scale;
+    const sx = (ic.x - cam.worldView.x) * cam.zoom, sy = (ic.y - cam.worldView.y) * cam.zoom;
+    const m = 44 * u;
+    if (sx > m * 0.5 && sx < W - m * 0.5 && sy > m * 0.5 && sy < H - m * 0.5) return;
+    const top = 110 * u;   // keep clear of the health bar and the objective
+    const cx = Phaser.Math.Clamp(sx, m, W - m), cy = Phaser.Math.Clamp(sy, top, H - m);
+    const col = ICON_COL[ic.kind], a = Math.atan2(sy - cy, sx - cx), r = 18 * u;
+    const tip = (d: number, s: number) => ({ x: cx + Math.cos(a) * d - Math.sin(a) * s, y: cy + Math.sin(a) * d + Math.cos(a) * s });
+    const p1 = tip(r + 14 * u, 0), p2 = tip(r + 4 * u, -8 * u), p3 = tip(r + 4 * u, 8 * u);
+    g.fillStyle(col, 1).fillTriangle(p1.x, p1.y, p2.x, p2.y, p3.x, p3.y);
+    g.fillStyle(0x080808, 0.72).fillCircle(cx, cy, r);
+    g.lineStyle(2.5 * u, col, 1).strokeCircle(cx, cy, r);
+    if (ic.kind === '?') {
+      g.lineStyle(4 * u, col, 1).beginPath();
+      g.arc(cx, cy, r + 4 * u, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, ic.fill));
+      g.strokePath();
+    }
+    this.edgeText.setVisible(true).setPosition(cx, cy + 1).setText(ic.kind === '!' ? '!' : '?')
+      .setColor('#' + col.toString(16).padStart(6, '0'));
+  }
+
   update() {
     const u = this.u;
     const active = this.joyPointer !== null;
@@ -161,14 +203,27 @@ export class UIScene extends Phaser.Scene {
     }
     (this.flashBtn.getByName('label') as Phaser.GameObjects.Text).setAlpha(on ? 1 : 0.5);
 
-    // seen indicator
+    // pursuit: pulsing red screen edge (GDD 5.5); caught: short red flash
     const { width: W, height: H } = this.scale;
-    this.seenText.setVisible(controls.seen);
+    const t = controls.clock;
+    this.seenText.setVisible(controls.pursuit);
     this.seenEdge.clear();
-    if (controls.seen) {
+    if (controls.pursuit) {
       const pulse = 0.45 + 0.25 * Math.sin(this.time.now / 120);
       this.seenEdge.lineStyle(26 * u, 0xb5473f, pulse).strokeRect(0, 0, W, H);
     }
+    const flash = 1 - (t - controls.caughtAt) / 0.45;
+    if (flash > 0) this.seenEdge.fillStyle(0xb5473f, 0.4 * flash).fillRect(0, 0, W, H);
+    const mt = t - controls.messageAt;
+    this.message.setText(controls.message).setAlpha(mt < 0 ? 0 : mt < 1.6 ? 1 : Math.max(0, 1 - (mt - 1.6) / 0.6));
+
+    // health bar (top-left, mockup v3)
+    const k = HUD * u, hb = this.hud.clear();
+    hb.fillStyle(0x000000, 0.55).fillRoundedRect(28 * k, 34 * k, 180 * k, 12 * k, 6 * k);
+    const hv = controls.health / 100;
+    if (hv > 0) hb.fillStyle(0xa9544b, 1).fillRoundedRect(30 * k, 36 * k, 176 * k * hv, 8 * k, Math.min(4 * k, 88 * k * hv));
+
+    this.drawEdgeIcon();
     this.fps.setText(`${Math.round(this.game.loop.actualFps)} FPS`);
   }
 }

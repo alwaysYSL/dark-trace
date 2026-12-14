@@ -1,0 +1,292 @@
+// Guard AI (GDD 5.1 A, 5.2, 5.3): light-based perception, detection meter, awareness states,
+// movement along nav-grid paths. The scene owns rendering and the player; this owns the guard.
+import { advanceGait, footPosition, newGait, type Gait } from './gait';
+import { patrol } from './level';
+import { NavGrid, type Vec } from './nav';
+import { angleDiff, hasLineOfSight, type Seg } from './visibility';
+
+export type GuardState = 'patrol' | 'suspicious' | 'investigating' | 'pursuit' | 'search' | 'alert';
+
+// ---- tuning (GDD 5.1 A / 5.2 / 5.3, world units; C = 64) ----
+export const GUARD = {
+  radius: 22,
+  beamHalf: 0.3, beamRange: 340,        // the guard's flashlight: sees far only inside it
+  viewHalf: 0.9,                        // view cone outside the beam
+  litRange: 300,                        // ... seeing a player whose flashlight is on
+  darkRange: 96, darkRangeCrouch: 64,   // ... seeing a player in the dark
+  closeSense: 40,                       // any direction, edge to edge: senses the player right away
+  rateBeamNear: 150, rateBeamFar: 60, beamNear: 128,
+  rateLit: 70, rateDark: 45,
+  crouchMul: 0.6, alertMul: 1.3,
+  lightRange: 400, lightRate: 30, lightCap: 60,   // noticing the player's flashlight on walls / floor
+  decay: 25, decayDelay: 0.6,
+  suspicious: 35, investigateIfPeak: 50,
+  suspiciousTime: 2.5, lookAround: 3,
+  pursuitLose: 2, searchTime: 12, searchRadius: 256, searchPoints: 3, searchLook: 1.5,
+  alertTime: 30, alertWait: 1.2,
+  speed: { patrol: 120, investigate: 150, pursuit: 220 },
+  catchReach: 12,                       // edge to edge, while in pursuit
+  stun: 0.8,
+};
+
+export type Senses = {
+  player: Vec;
+  playerRadius: number;
+  flashlight: boolean;
+  crouch: boolean;
+  /** points lit by the player's flashlight (walls and floor in the beam) */
+  lightSamples: Vec[];
+  /** the player can't be caught right now (just caught, or not in play) */
+  immune: boolean;
+};
+
+export type Perception = { sees: boolean; rate: number; close: boolean; light: Vec | null };
+
+export type GuardEvents = { planted?: { x: number; y: number; dir: number }; caught?: boolean };
+
+export class Guard {
+  x = patrol[0].x;
+  y = patrol[0].y;
+  face = 0;
+  speed = 0;
+  gait: Gait = newGait();
+  alpha = 0;                       // visibility to the player (set by the scene)
+  state: GuardState = 'patrol';
+  meter = 0;
+  peak = 0;
+  /** debug / tests: the guard stands still and ignores the player */
+  frozen = false;
+  /** debug / tests: while patrolling, stand still facing `face` (perception and reactions still work) */
+  hold = false;
+  target = 1;                      // next patrol waypoint
+  wait = 0;                        // look-around time left
+  waitFace = 0;
+  perception: Perception = { sees: false, rate: 0, close: false, light: null };
+
+  private path: Vec[] = [];
+  private repath = 0;
+  private lookT = 0;
+  private timer = 0;
+  private seenAgo = 99;
+  private lastSeen: Vec = { x: 0, y: 0 };
+  private poi: Vec = { x: 0, y: 0 };
+  private searchQueue: Vec[] = [];
+  private searchFocus: Vec | null = null;   // something seen while searching: check it first
+  private stunT = 0;
+  private alertT = 0;
+  private walkBack = false;        // investigating: arrived, looking around
+
+  constructor(private nav: NavGrid, private segs: Seg[]) {}
+
+  reset() {
+    Object.assign(this, { x: patrol[0].x, y: patrol[0].y, face: 0, speed: 0, state: 'patrol', meter: 0, peak: 0, target: 1, wait: 0 });
+    this.gait = newGait();
+    this.path = []; this.seenAgo = 99; this.stunT = 0; this.alertT = 0; this.searchQueue = [];
+  }
+
+  /** What the guard notices this frame (GDD 5.1 A). Light, not just the view cone, decides the range. */
+  perceive(s: Senses): Perception {
+    const G = GUARD, dx = s.player.x - this.x, dy = s.player.y - this.y;
+    const dist = Math.hypot(dx, dy), gap = dist - G.radius - s.playerRadius;
+    const ang = Math.abs(angleDiff(Math.atan2(dy, dx), this.face));
+    const pad = Math.atan2(s.playerRadius, Math.max(dist, 1));   // the player is a disc, not a point
+    let los: boolean | null = null;
+    const sight = () => (los ??= hasLineOfSight(this.segs, this.x, this.y, s.player.x, s.player.y));
+    let rate = 0, close = false;
+    if (ang < G.beamHalf + pad && dist < G.beamRange + s.playerRadius && sight()) {
+      const t = Math.min(1, Math.max(0, (dist - G.beamNear) / (G.beamRange - G.beamNear)));
+      rate = G.rateBeamNear + (G.rateBeamFar - G.rateBeamNear) * t;
+    } else if (ang < G.viewHalf + pad) {
+      const dark = (s.crouch ? G.darkRangeCrouch : G.darkRange) + s.playerRadius;
+      if (s.flashlight && dist < G.litRange && sight()) rate = G.rateLit;
+      else if (dist < dark && sight()) rate = G.rateDark;
+    }
+    if (gap <= G.closeSense && sight()) { close = true; rate = Math.max(rate, G.rateDark); }
+    if (s.crouch) rate *= G.crouchMul;
+    let light: Vec | null = null;
+    if (!rate) {
+      for (const q of s.lightSamples) {
+        const lx = q.x - this.x, ly = q.y - this.y;
+        if (Math.hypot(lx, ly) > G.lightRange || Math.abs(angleDiff(Math.atan2(ly, lx), this.face)) > G.viewHalf) continue;
+        if (hasLineOfSight(this.segs, this.x, this.y, q.x, q.y)) { light = q; break; }
+      }
+    }
+    return { sees: rate > 0, rate, close, light };
+  }
+
+  update(dt: number, s: Senses): GuardEvents {
+    const G = GUARD, ev: GuardEvents = {};
+    if (this.frozen) { advanceGait(this.gait, 0, dt, 0); this.perception = { sees: false, rate: 0, close: false, light: null }; return ev; }
+    const p = (this.perception = this.perceive(s));
+
+    // ---- detection meter
+    if (p.sees) {
+      this.meter += p.rate * dt * (this.state === 'alert' ? G.alertMul : 1);
+      this.seenAgo = 0;
+      this.lastSeen = { ...s.player };
+      this.poi = { ...s.player };
+      if (p.close) this.meter = Math.max(this.meter, G.suspicious);
+    } else {
+      this.seenAgo += dt;
+      if (p.light) {
+        if (this.meter < G.lightCap) this.meter = Math.min(G.lightCap, this.meter + G.lightRate * dt);
+        this.poi = { ...p.light };
+      } else if (this.seenAgo > G.decayDelay && this.state !== 'pursuit') {
+        this.meter -= G.decay * dt;
+      }
+    }
+    this.meter = Math.min(100, Math.max(0, this.meter));
+    this.peak = Math.max(this.peak, this.meter);
+
+    // ---- state transitions
+    if (this.meter >= 100 && this.state !== 'pursuit') this.enter('pursuit');
+    else if ((this.state === 'patrol' || this.state === 'alert') && this.meter >= G.suspicious) this.enter('suspicious');
+
+    // ---- behaviour
+    let faceTo: number | null = null;
+    let want = 0;
+    const toPoi = () => Math.atan2(this.poi.y - this.y, this.poi.x - this.x);
+    switch (this.state) {
+      case 'patrol':
+      case 'alert': {
+        if (this.state === 'alert' && (this.alertT -= dt) <= 0) this.state = 'patrol';
+        if (this.hold) break;
+        if (this.lookAround(dt)) break;
+        const wp = patrol[this.target];
+        if (this.arrived(wp)) {
+          this.target = (this.target + 1) % patrol.length;
+          const w = Math.max(wp.wait ?? 0, this.state === 'alert' ? G.alertWait : 0);
+          if (w) this.startLook(w);
+          break;
+        }
+        if (!this.path.length) this.path = this.nav.findPath(this, wp) ?? [{ x: wp.x, y: wp.y }];
+        const d = Math.hypot(wp.x - this.x, wp.y - this.y);
+        const stop = wp.wait || this.state === 'alert';
+        want = stop && this.path.length === 1 ? G.speed.patrol * Math.min(1, Math.max(0.25, d / 40)) : G.speed.patrol;
+        break;
+      }
+      case 'suspicious':
+        // stop and turn toward what was noticed
+        this.timer -= dt;
+        faceTo = toPoi();
+        if (this.timer <= 0) {
+          // still noticing something (e.g. the player's light keeps the meter up): go and look
+          if (this.meter >= G.investigateIfPeak) this.enter('investigating');
+          else if (this.meter <= 0) {
+            if (this.peak >= G.investigateIfPeak) this.enter('investigating');
+            else this.enter(this.alertT > 0 ? 'alert' : 'patrol');
+          }
+        }
+        break;
+      case 'investigating':
+        if (this.walkBack) {
+          if (!this.lookAround(dt)) this.enter(this.alertT > 0 ? 'alert' : 'patrol');
+          break;
+        }
+        want = G.speed.investigate;
+        if ((p.sees || p.light) && (this.repath -= dt) <= 0) { this.goTo(this.poi); this.repath = 0.4; }
+        if (this.arrived(this.poi) || !this.path.length) { this.walkBack = true; this.startLook(G.lookAround); }
+        break;
+      case 'pursuit': {
+        want = G.speed.pursuit;
+        if (this.stunT > 0) { this.stunT -= dt; want = 0; }
+        if (p.sees) faceTo = Math.atan2(s.player.y - this.y, s.player.x - this.x);
+        if ((this.repath -= dt) <= 0) { this.goTo(this.lastSeen); this.repath = 0.25; }
+        const reached = Math.hypot(this.lastSeen.x - this.x, this.lastSeen.y - this.y) < 12;
+        if (this.seenAgo > G.pursuitLose || (reached && this.seenAgo > 0.3)) { this.enter('search'); break; }
+        const gap = Math.hypot(s.player.x - this.x, s.player.y - this.y) - G.radius - s.playerRadius;
+        if (gap <= G.catchReach && !s.immune && this.stunT <= 0) { ev.caught = true; this.stunT = G.stun; }
+        break;
+      }
+      case 'search': {
+        this.timer -= dt;
+        if (this.timer <= 0) { this.enter('alert'); break; }
+        if (p.sees && this.meter >= G.suspicious && (this.repath -= dt) <= 0) {
+          this.searchFocus = { ...s.player }; this.goTo(this.searchFocus); this.wait = 0; this.repath = 0.4;
+        }
+        if (this.lookAround(dt)) break;
+        const next = this.searchFocus ?? this.searchQueue[0];
+        if (!next) { this.enter('alert'); break; }
+        const done = () => { if (this.searchFocus) this.searchFocus = null; else this.searchQueue.shift(); };
+        if (this.arrived(next)) { done(); this.startLook(G.searchLook); break; }
+        want = G.speed.investigate;
+        if (!this.path.length) this.goTo(next);
+        if (!this.path.length) done();   // unreachable
+        break;
+      }
+    }
+
+    // ---- movement along the path
+    if (this.state === 'suspicious') want = 0;
+    this.speed += (want - this.speed) * (1 - Math.exp(-dt / 0.12));
+    let step = 0;
+    const node = this.path[0];
+    if (node && this.speed > 1) {
+      const dx = node.x - this.x, dy = node.y - this.y, d = Math.hypot(dx, dy);
+      step = Math.min(d, this.speed * dt);
+      if (d > 1e-3) { this.x += (dx / d) * step; this.y += (dy / d) * step; }
+      if (d - step < 0.5) this.path.shift();
+      if (faceTo === null && d > 1) faceTo = Math.atan2(dy, dx);
+    }
+    if (faceTo !== null) {
+      const turn = this.state === 'pursuit' || this.state === 'suspicious' ? 9 : 6;
+      this.face += Math.max(-turn * dt, Math.min(turn * dt, angleDiff(faceTo, this.face)));
+    }
+    const planted = advanceGait(this.gait, step, dt, this.speed / G.speed.patrol);
+    if (planted) {
+      const f = footPosition(this.gait, this.x, this.y, this.face, planted);
+      ev.planted = { x: f.x, y: f.y, dir: this.face };
+    }
+    return ev;
+  }
+
+  private enter(st: GuardState) {
+    const G = GUARD, prev = this.state;
+    this.state = st;
+    this.path = []; this.repath = 0; this.wait = 0; this.walkBack = false;
+    switch (st) {
+      case 'suspicious': this.timer = G.suspiciousTime; break;
+      case 'investigating': this.goTo(this.poi); break;
+      case 'pursuit': this.meter = 100; this.stunT = 0; break;
+      case 'search': {
+        this.timer = G.searchTime;
+        this.meter = Math.min(this.meter, 60);   // primed: regaining sight leads back to pursuit quickly
+        const field = this.nav.distanceField(this.lastSeen.x, this.lastSeen.y, G.searchRadius);
+        this.searchQueue = [{ ...this.lastSeen }];
+        this.searchFocus = null;
+        for (let i = 0; i < G.searchPoints; i++) {
+          const q = this.nav.randomPointWithin(field, G.searchRadius * 0.4, G.searchRadius);
+          if (q) this.searchQueue.push(q);
+        }
+        break;
+      }
+      case 'alert': this.alertT = G.alertTime; this.peak = 0; break;
+      case 'patrol': this.peak = 0; break;
+    }
+    if (prev === 'pursuit' && st !== 'pursuit') this.stunT = 0;
+  }
+
+  private goTo(q: Vec) { this.path = this.nav.findPath(this, q) ?? []; }
+  /** The path is used up and the guard is at (or as close as the grid allows to) q. */
+  private arrived(q: Vec) { return this.path.length === 0 && Math.hypot(q.x - this.x, q.y - this.y) < 16; }
+
+  private startLook(t: number) { this.wait = t; this.lookT = 0; this.waitFace = this.face; this.speed = 0; }
+  /** Stand and look around. Returns true while looking. */
+  private lookAround(dt: number) {
+    if (this.wait <= 0) return false;
+    this.wait -= dt; this.lookT += dt;
+    this.face = this.waitFace + Math.sin(this.lookT * 2.2) * 0.8;
+    return true;
+  }
+
+  /** Icon above the guard (GDD 5.5). */
+  icon(): { kind: '?' | '!' | 'search'; fill: number } | null {
+    switch (this.state) {
+      case 'pursuit': return { kind: '!', fill: 1 };
+      case 'search': case 'alert': return { kind: 'search', fill: 1 };
+      case 'suspicious': return { kind: '?', fill: this.meter / 100 };
+      case 'investigating': return { kind: '?', fill: Math.max(this.meter, GUARD.investigateIfPeak) / 100 };
+      default: return this.meter > 1 ? { kind: '?', fill: this.meter / 100 } : null;
+    }
+  }
+}
