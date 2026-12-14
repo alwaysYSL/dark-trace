@@ -93,7 +93,7 @@ function serveDist() {
     const box = await page.evaluate((i) => {
       const s = window.game.scene.getScene('Game'), cam = s.cameras.main;
       s.scene.pause();
-      for (const c of [s.player, s.guard]) Object.assign(c.gait, { phase: (i / 8) * Math.PI * 2, amp: 1 });
+      for (const c of [s.player, s.guard]) Object.assign(c.gait, { phase: (i / 8) * Math.PI * 2, amp: 1, reach: 49 });
       s.guard.alpha = 1;
       s.updateCharacters();
       const dpr = window.game.scale.width / window.innerWidth;

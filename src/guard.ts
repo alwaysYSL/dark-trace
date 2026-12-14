@@ -16,6 +16,7 @@ export const GUARD = {
   darkRange: 96, darkRangeCrouch: 64,   // ... seeing a player in the dark
   closeSense: 40,                       // any direction, edge to edge: senses the player right away
   rateBeamNear: 150, rateBeamFar: 60, beamNear: 128,
+  beamCore: 0.6, beamEdgeMul: 0.5,      // outside this fraction of the beam's half-angle the rate drops, to this at the very edge
   rateLit: 70, rateDark: 45,
   crouchMul: 0.6, alertMul: 1.3,
   lightRange: 400, lightRate: 30, lightCap: 60,   // noticing the player's flashlight on walls / floor
@@ -41,6 +42,8 @@ export type Senses = {
   crouch: boolean;
   /** points lit by the player's flashlight (walls and floor in the beam) */
   lightSamples: Vec[];
+  /** the player's flashlight shines on the guard itself (from any side, at any distance the beam reaches) */
+  inPlayerBeam?: boolean;
   /** the player can't be caught right now (just caught, or not in play) */
   immune: boolean;
   /** crouched behind low cover, as seen from (x, y): the cover blocks the line of sight */
@@ -106,6 +109,9 @@ export class Guard {
     if (ang < G.beamHalf + pad && dist < G.beamRange + s.playerRadius && sight()) {
       const t = Math.min(1, Math.max(0, (dist - G.beamNear) / (G.beamRange - G.beamNear)));
       rate = G.rateBeamNear + (G.rateBeamFar - G.rateBeamNear) * t;
+      // a player at the edge of the beam is noticed more slowly: stepping through the edge is not an instant alarm
+      const core = G.beamHalf * G.beamCore, e = Math.min(1, Math.max(0, (ang - core) / (G.beamHalf + pad - core)));
+      rate *= 1 - (1 - G.beamEdgeMul) * e * e * (3 - 2 * e);
     } else if (ang < G.viewHalf + pad) {
       const dark = (s.crouch ? G.darkRangeCrouch : G.darkRange) + s.playerRadius;
       if (s.flashlight && dist < G.litRange && sight()) rate = G.rateLit;
@@ -114,7 +120,9 @@ export class Guard {
     if (gap <= G.closeSense && sight()) { close = true; rate = Math.max(rate, G.rateDark); }
     if (s.crouch) rate *= G.crouchMul;
     let light: Vec | null = null;
-    if (!rate) {
+    // a flashlight shining on the guard is noticed from any side: the light comes from where the player is
+    if (!rate && s.inPlayerBeam) light = { ...s.player };
+    if (!rate && !light) {
       for (const q of s.lightSamples) {
         const lx = q.x - this.x, ly = q.y - this.y;
         if (Math.hypot(lx, ly) > G.lightRange || Math.abs(angleDiff(Math.atan2(ly, lx), this.face)) > G.viewHalf) continue;

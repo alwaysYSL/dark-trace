@@ -19,15 +19,17 @@ const WALK_SPEED = 130;               // units/s (~2 C/s): a room (~360 u) in ~2
 const CROUCH_SPEED = 70;              // crouched: the speed is locked to this from 55% joystick push
 const CROUCH_FULL_PUSH = 0.55;
 const SPRINT_SPEED = 210;
+const SLOW_WALK = 0.5;                // keyboard: holding Z walks at this fraction of the walking speed (the joystick is analog)
 const OFF_FACING_MUL = 0.8;           // walking backward / sideways while the look drag is held
 const OFF_FACING_ANGLE = 1.2;         // rad between the walking direction and the facing
 const STAMINA_DRAIN = 20;             // per second of sprinting (~5 s from full)
 const STAMINA_RECOVER = 14;           // per second, after a short pause
 const STAMINA_DELAY = 0.8;
 const STAMINA_RESTART = 20;           // after running out, sprint is possible again from here
-// footstep noise (GDD 5.1 B): range = path distance in units, scaled by speed (walking, crouching) and the
-// floor; amount = what one step adds to the guard's detection meter. Below ~30% walking speed the gait
-// plants no steps at all, so a very slow walk is silent (but slow).
+// footstep noise (GDD 5.1 B): range = path distance in units, scaled by the floor and by speed: crouched in
+// proportion to the speed, standing with the square root of it, so a slow standing walk is still clearly
+// louder than crouching at the same speed. amount = what one step adds to the guard's detection meter.
+// Below ~30% walking speed the gait plants no steps at all, so a very slow walk is silent (but slow).
 const STEP_NOISE = {
   crouch: { range: 64, amount: 10 },
   walk: { range: 224, amount: 20 },
@@ -41,8 +43,15 @@ const COVER_SPRITES = new Set(['F1_cardboard_box', 'F2_wooden_crate', 'B1_sofa_3
   'C1_kitchen_counter', 'C2_dining_set', 'B5_tv_stand', 'D1_bathtub', 'E2_wardrobe']);
 const COVER_REACH = 14;               // player edge to cover edge
 // seeing the guard without the flashlight (GDD 5.5): a dark silhouette nearby, the lamp of its flashlight
-const SILHOUETTE_RANGE = 256;         // 4 C, in the player's line of sight
-const SILHOUETTE_ALPHA = 0.55;
+const SILHOUETTE_RANGE = 256;         // 4 C, in the player's line of sight: the silhouette is gone from here
+const SILHOUETTE_FULL = 0.7;          // ... and fully there up to this fraction of the range
+const VISIBILITY_TAU = 0.06;          // s: how fast the guard fades in / out and gets lit
+// the guard's body is sampled at its centre and four points around it, so it comes into the light, and
+// around a corner, gradually instead of all at once
+const GUARD_SAMPLES = [[0, 0], [0.7, 0], [-0.7, 0], [0, 0.7], [0, -0.7]];
+const ICON_PING = 1.5;                // s: a guard the player can't see shows its icon this long when its state changes
+const ICON_SEEN = 0.15;               // guard visibility from which its icon is shown all the time
+const CAMERA_TAU = 0.1;               // s: the camera eases toward the player
 const TURN_SPEED = 12;                // rad/s
 const ACCEL_TAU = 0.05;               // s: start/stop take ~0.15 s instead of being instant
 const PEEK_DISTANCE = 140;            // camera shift while looking around (~2.2 C)
@@ -105,6 +114,10 @@ export class GameScene extends Phaser.Scene {
   private lastGuardLight = { x: NaN, y: NaN, face: NaN, pursuit: false };
   private lastLight = { x: NaN, y: NaN, face: NaN, on: true };
   private peek = { x: 0, y: 0 };
+  private camTarget = { x: playerStart.x, y: playerStart.y };
+  private guardLit = 0;                  // 0 = dark silhouette, 1 = fully in the player's light
+  private iconPing = { x: 0, y: 0, t: 0, kind: '' };
+  private iconAlpha = 0;
   private keys!: Record<string, Phaser.Input.Keyboard.Key>;
   private clock = 0;
 
@@ -196,14 +209,14 @@ export class GameScene extends Phaser.Scene {
     // camera
     const cam = this.cameras.main;
     cam.setBounds(bounds.x, bounds.y, bounds.w, bounds.h);
-    cam.startFollow(this.player, false, 0.15, 0.15);
+    cam.startFollow(this.camTarget, false, 1, 1);   // eased in updatePlayer, independent of the frame rate
     const fitZoom = () => cam.setZoom(Math.sqrt((this.scale.width * this.scale.height) / VIEW_AREA));
     fitZoom();
     this.scale.on(Phaser.Scale.Events.RESIZE, fitZoom);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scale.off(Phaser.Scale.Events.RESIZE, fitZoom));
 
     // keyboard (desktop testing)
-    this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,F,C,SHIFT') as Record<string, Phaser.Input.Keyboard.Key>;
+    this.keys = this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,F,C,Z,SHIFT') as Record<string, Phaser.Input.Keyboard.Key>;
     this.keys.F.on('down', () => { controls.flashlight = !controls.flashlight; });
     this.keys.C.on('down', () => { controls.crouch = !controls.crouch; });
 
@@ -251,7 +264,7 @@ export class GameScene extends Phaser.Scene {
     this.updateGuard(dt);
     this.separatePlayerFromGuard();
     this.updateLightAndFog();
-    this.updateDetection();
+    this.updateDetection(dt);
     this.updateCharacters(dt);
     this.updateTrace(dt);
   }
@@ -261,7 +274,7 @@ export class GameScene extends Phaser.Scene {
     let mx = controls.joyX, my = controls.joyY;
     const kx = (k.D.isDown || k.RIGHT.isDown ? 1 : 0) - (k.A.isDown || k.LEFT.isDown ? 1 : 0);
     const ky = (k.S.isDown || k.DOWN.isDown ? 1 : 0) - (k.W.isDown || k.UP.isDown ? 1 : 0);
-    if (kx || ky) { const n = Math.hypot(kx, ky); mx = kx / n; my = ky / n; }
+    if (kx || ky) { const n = Math.hypot(kx, ky) / (k.Z.isDown ? SLOW_WALK : 1); mx = kx / n; my = ky / n; }
     const mag = Math.min(1, Math.hypot(mx, my));
     const p = this.player;
 
@@ -300,7 +313,7 @@ export class GameScene extends Phaser.Scene {
     if (planted) {
       const v = Math.hypot(p.vx, p.vy);
       const n = STEP_NOISE[sprinting ? 'sprint' : controls.crouch ? 'crouch' : 'walk'];
-      const k = sprinting ? 1 : Math.min(1, v / (controls.crouch ? CROUCH_SPEED : WALK_SPEED));
+      const k = sprinting ? 1 : controls.crouch ? Math.min(1, v / CROUCH_SPEED) : Math.sqrt(Math.min(1, v / WALK_SPEED));
       this.makeNoise(p.x, p.y, n.range * k * this.floorNoiseAt(p.x, p.y), n.amount);
     }
     // direction of travel for the legs: it differs from the facing while the look drag is held
@@ -319,6 +332,9 @@ export class GameScene extends Phaser.Scene {
     this.peek.x += (want.x - this.peek.x) * k2;
     this.peek.y += (want.y - this.peek.y) * k2;
     this.cameras.main.setFollowOffset(-this.peek.x, -this.peek.y);
+    const kc = 1 - Math.exp(-dt / CAMERA_TAU);
+    this.camTarget.x += (p.x - this.camTarget.x) * kc;
+    this.camTarget.y += (p.y - this.camTarget.y) * kc;
   }
 
   private resolveCollisions(p: { x: number; y: number }, r: number) {
@@ -355,6 +371,7 @@ export class GameScene extends Phaser.Scene {
       player: { x: p.x, y: p.y }, playerRadius: PLAYER_RADIUS,
       flashlight: controls.flashlight, crouch: controls.crouch,
       lightSamples: this.lightSamples, immune: p.immune > 0,
+      inPlayerBeam: this.conePoly.length > 0 && pointInPolygon(this.conePoly, g.x, g.y),
       concealedFrom: (gx, gy) => this.concealedFrom(gx, gy),
     };
     const ev = g.update(dt, senses);
@@ -389,6 +406,7 @@ export class GameScene extends Phaser.Scene {
     this.guard.reset();
     this.footprints = [];
     controls.health = 100;
+    this.camTarget.x = p.x; this.camTarget.y = p.y;
     this.cameras.main.centerOn(p.x, p.y);
     this.say('Health habis. Kembali ke checkpoint.');
   }
@@ -475,7 +493,6 @@ export class GameScene extends Phaser.Scene {
     this.guardConeG.clear(); this.fillPoly(this.guardConeG, this.guardPoly, 0xffffff, 1);
     this.beamFade.setPosition(g.x, g.y).setScale((1 / FOG_SCALE) * (GUARD.beamRange / CONE_RANGE));
     this.guardLight.clear().draw(this.guardConeG).erase(this.outside).erase(this.beamFade).render();
-    this.explored.draw(this.guardLight).render();
 
     // warm glow of both flashlights (the guard's turns redder while chasing)
     const wg = this.warmG.clear();
@@ -508,14 +525,24 @@ export class GameScene extends Phaser.Scene {
     return pointInPolygon(this.nearPoly, x, y) || (this.conePoly.length > 0 && pointInPolygon(this.conePoly, x, y));
   }
 
-  private updateDetection() {
+  private updateDetection(dt: number) {
     const p = this.player, g = this.guard;
-    // visible: fully in the player's light; a dark silhouette nearby in the line of sight (its own lamp
-    // lights it a little); otherwise hidden. The lamp itself is seen from anywhere in the line of sight.
+    // How much of the guard the player sees, and how much of it is in the player's light. Lit: the
+    // guard as it is. In the line of sight but not lit: a dark, opaque silhouette that fades out with
+    // distance (its own lamp lights it a little). The lamp itself is seen from anywhere in the line of sight.
     const dist = Math.hypot(g.x - p.x, g.y - p.y);
-    const los = dist < SIGHT_RANGE && hasLineOfSight(this.segs, p.x, p.y, g.x, g.y);
-    const want = this.inLight(g.x, g.y) ? 1 : los && dist < SILHOUETTE_RANGE + GUARD_RADIUS ? SILHOUETTE_ALPHA : 0;
-    g.alpha = Phaser.Math.Linear(g.alpha, want, 0.25);
+    let seen = 0, lit = 0;
+    if (dist < SIGHT_RANGE) for (const [sx, sy] of GUARD_SAMPLES) {
+      const x = g.x + sx * GUARD_RADIUS, y = g.y + sy * GUARD_RADIUS;
+      if (!hasLineOfSight(this.segs, p.x, p.y, x, y)) continue;
+      seen++;
+      if (this.inLight(x, y)) lit++;
+    }
+    const n = GUARD_SAMPLES.length, far = SILHOUETTE_RANGE + GUARD_RADIUS, full = SILHOUETTE_RANGE * SILHOUETTE_FULL;
+    const silhouette = (seen / n) * (1 - Phaser.Math.SmoothStep(dist, full, far));
+    const k = 1 - Math.exp(-dt / VISIBILITY_TAU);
+    g.alpha += (Math.max(silhouette, Math.min(1, (lit / n) * 2)) - g.alpha) * k;
+    this.guardLit += (lit / n - this.guardLit) * k;
     this.updateGlare();
     controls.seen = g.perception.sees;
     controls.pursuit = g.state === 'pursuit';
@@ -552,31 +579,43 @@ export class GameScene extends Phaser.Scene {
     this.guardRig.update(g.x, g.y, g.face, { gait: g.gait, flashlightUp: true, dt });
     this.guardRig.setAlpha(g.alpha);
     // silhouette: dark when it is not in the player's light
-    this.guardRig.setShade(Phaser.Math.Clamp((g.alpha - SILHOUETTE_ALPHA) / (1 - SILHOUETTE_ALPHA), 0, 1));
-    this.drawGuardIcon();
+    this.guardRig.setShade(this.guardLit);
+    this.drawGuardIcon(dt);
   }
 
   /**
-   * Icon above the guard, also shown in the fog (GDD 5.5): yellow "?" filling with the detection
-   * meter, red "!" in pursuit, grey "?" while searching / alert.
+   * Icon above the guard (GDD 5.5): yellow "?" filling with the detection meter, red "!" in pursuit,
+   * grey "?" while searching / alert. It follows the guard only while the player sees the guard, the
+   * guard sees the player, or the guard is chasing. A guard out of sight shows it for a moment where
+   * it was when its state changed (the player hears it react), so the icon doesn't track it through walls.
    */
-  private drawGuardIcon() {
-    const g = this.guard, ic = g.icon(), gr = this.icon.clear();
-    controls.guardIcon = ic ? { ...ic, x: g.x, y: g.y - 44 } : null;
-    this.iconText.setVisible(!!ic);
-    if (!ic) return;
-    const x = g.x, y = g.y - 44;
+  private drawGuardIcon(dt: number) {
+    const g = this.guard, ic = g.icon(), gr = this.icon.clear(), ping = this.iconPing;
+    const kind = ic?.kind ?? '';
+    if (kind !== ping.kind) {
+      ping.kind = kind;
+      if (ic) Object.assign(ping, { x: g.x, y: g.y, t: ICON_PING });
+    }
+    ping.t = Math.max(0, ping.t - dt);
+    const live = g.alpha > ICON_SEEN || g.perception.sees || g.state === 'pursuit';
+    if (live) { ping.x = g.x; ping.y = g.y; }
+    const show = !!ic && (live || ping.t > 0);
+    this.iconAlpha = show ? (live ? 1 : Math.min(1, ping.t / 0.4)) : 0;
+    controls.guardIcon = ic && show ? { ...ic, x: ping.x, y: ping.y - 44 } : null;
+    this.iconText.setVisible(show);
+    if (!ic || !show) return;
+    const x = ping.x, y = ping.y - 44, al = this.iconAlpha;
     const col = ic.kind === '!' ? 0xb5473f : ic.kind === 'search' ? 0x9a978f : 0xc9a14a;
-    gr.fillStyle(0x080808, 0.72).fillCircle(x, y, 14);
-    gr.lineStyle(2, col, 1).strokeCircle(x, y, 14);
+    gr.fillStyle(0x080808, 0.72 * al).fillCircle(x, y, 14);
+    gr.lineStyle(2, col, al).strokeCircle(x, y, 14);
     if (ic.kind === '?') {
-      gr.lineStyle(3.5, col, 1).beginPath();
+      gr.lineStyle(3.5, col, al).beginPath();
       gr.arc(x, y, 18, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.02, ic.fill));
       gr.strokePath();
     }
     this.iconText.setPosition(x, y + 1).setText(ic.kind === '!' ? '!' : '?')
       .setColor(ic.kind === '!' ? '#d04a3f' : ic.kind === 'search' ? '#9a978f' : '#c9a14a')
-      .setAlpha(ic.kind === '?' ? 0.45 + 0.55 * ic.fill : 1);
+      .setAlpha((ic.kind === '?' ? 0.45 + 0.55 * ic.fill : 1) * al);
   }
 
   private updateTrace(dt: number) {

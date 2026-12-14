@@ -269,7 +269,7 @@ export class CharacterRig {
     // tint: darker when crouched and toward a cold dark silhouette when unlit (setShade)
     const lit = 1 - C.dim * ck, shd = this.shade;
     const ch = (dark: number) => Math.round(255 * lit * (dark + (1 - dark) * shd));
-    const tint = (ch(0.42) << 16) | (ch(0.46) << 8) | ch(0.55);
+    const tint = (ch(0.22) << 16) | (ch(0.25) << 8) | ch(0.31);   // the silhouette is opaque, so it is this dark by itself
     if (tint !== this.tint) { this.tint = tint; for (const im of this.images) im.setTint(tint); }
     const placeBody = frame(x - Math.sin(this.torsoRot) * lat + Math.cos(this.torsoRot) * fw, y + Math.cos(this.torsoRot) * lat + Math.sin(this.torsoRot) * fw, bodyRot);
 
