@@ -3,17 +3,21 @@
 // part of it in the player's line of sight is visible through the fog, and the guard notices a lamp that
 // should be on but is off. The scene decides the reactions; this owns the state and draws the switches.
 import * as Phaser from 'phaser';
-import { fusePanel, lamps, rooms, type Rect } from './level';
+import { fusePanel, lamps, rooms, SPILL, type Rect, type Spill } from './level';
 import type { Vec } from './nav';
 
 export const SWITCH_NOISE = { range: 64, amount: 15 };   // the click of a switch (1 C)
 export const PANEL_NOISE = { range: 96, amount: 20 };
 export const FIX_TIME = { switch: 0.8, panel: 2.2 };     // s an NPC spends at the switch / the panel
+/** the part of a doorway spill that still counts as lit: where it is at least half as bright (GDD 3.7 B) */
+export const SPILL_LIT = SPILL / 2;
 
 export type LightTarget = { kind: 'switch'; i: number } | { kind: 'panel' };
 
 export class Lights {
-  readonly lamps: { rect: Rect; on: boolean; normal: boolean; sw: Vec; stand: Vec }[];
+  readonly lamps: { rect: Rect; on: boolean; normal: boolean; sw: Vec; stand: Vec; spill: Spill[] }[];
+  /** what the player last saw of each lamp's room: lit or dark (GDD 3.7 A); null = not seen yet */
+  readonly seen: (boolean | null)[];
   /** the building has power (contract condition) */
   mains = true;
   /** the player pulled the fuse */
@@ -29,8 +33,9 @@ export class Lights {
   constructor(scene: Phaser.Scene, depth: { item: number; highlight: number }, mains: boolean) {
     this.lamps = lamps.map((l) => {
       const r = rooms.find((q) => q.name === l.room)!;
-      return { rect: { x: r.x, y: r.y, w: r.w, h: r.h }, on: l.on, normal: l.on, sw: l.switch, stand: l.stand };
+      return { rect: { x: r.x, y: r.y, w: r.w, h: r.h }, on: l.on, normal: l.on, sw: l.switch, stand: l.stand, spill: l.spill };
     });
+    this.seen = this.lamps.map(() => null);
     this.g = scene.add.graphics().setDepth(depth.item);
     this.hl = scene.add.graphics().setDepth(depth.highlight);
     this.setMains(mains);
@@ -44,19 +49,31 @@ export class Lights {
     this.version++;
   }
 
-  reset() { this.setMains(this.mains); }
+  reset() { this.setMains(this.mains); this.seen.fill(null); }
 
   get power() { return this.mains && !this.cut; }
   lit(i: number) { return this.power && this.lamps[i].on; }
   /** A lamp that should be on but is off (the player switched it off). */
   wrong(i: number) { return this.power && this.lamps[i].normal && !this.lamps[i].on; }
 
-  /** Is (x, y) in a lit room? */
+  /** Is (x, y) in a lit room, or in the bright half of the light spilling out of its doors? */
   litAt(x: number, y: number) {
     if (!this.power) return false;
-    for (const l of this.lamps) if (l.on && x >= l.rect.x && x <= l.rect.x + l.rect.w && y >= l.rect.y && y <= l.rect.y + l.rect.h) return true;
+    const inR = (r: Rect) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+    for (const l of this.lamps) {
+      if (!l.on) continue;
+      if (inR(l.rect)) return true;
+      for (const sp of l.spill) {
+        if (!inR(sp)) continue;
+        const depth = sp.to === 'w' ? sp.x + sp.w - x : sp.to === 'e' ? x - sp.x : sp.to === 'n' ? sp.y + sp.h - y : y - sp.y;
+        if (depth <= SPILL_LIT) return true;
+      }
+    }
     return false;
   }
+
+  /** Lit doorway spills, for drawing (each fades toward `to`). */
+  litSpills(): Spill[] { return this.power ? this.lamps.filter((l) => l.on).flatMap((l) => l.spill) : []; }
 
   litRects(): Rect[] { return this.power ? this.lamps.filter((l) => l.on).map((l) => l.rect) : []; }
 

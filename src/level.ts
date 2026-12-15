@@ -156,10 +156,22 @@ type Vec2 = { x: number; y: number };
  * living room and the kitchen lit. `switch` is on the wall next to the doorway (reachable from the door),
  * `stand` is where an NPC stands to use it.
  */
-export type Lamp = { room: string; switch: Vec2; stand: Vec2; on: boolean };
+export type Lamp = { room: string; switch: Vec2; stand: Vec2; on: boolean; spill: Spill[] };
+/**
+ * Light spilling out of a doorway into the next room (GDD 3.7 B): a strip `SPILL` units deep beyond the
+ * door line, fading away from the door. `to` is the side it fades toward.
+ */
+export type Spill = { x: number; y: number; w: number; h: number; to: 'w' | 'e' | 'n' | 's' };
+export const SPILL = 40;
 export const lamps: Lamp[] = [
-  { room: 'living', switch: { x: 253, y: 290 }, stand: { x: 282, y: 292 }, on: true },
-  { room: 'kitchen', switch: { x: 253, y: -10 }, stand: { x: 282, y: -8 }, on: true },
+  { room: 'living', switch: { x: 253, y: 290 }, stand: { x: 282, y: 292 }, on: true, spill: [
+    { x: 240 - SPILL, y: 300, w: SPILL, h: 80, to: 'w' },   // to the corridor
+    { x: 600, y: 250, w: SPILL, h: 80, to: 'e' },           // to the bedroom
+  ] },
+  { room: 'kitchen', switch: { x: 253, y: -10 }, stand: { x: 282, y: -8 }, on: true, spill: [
+    { x: 240 - SPILL, y: 0, w: SPILL, h: 80, to: 'w' },     // to the corridor
+    { x: 600, y: -100, w: SPILL, h: 80, to: 'e' },          // to the laundry
+  ] },
 ];
 /** Fuse panel on the north wall of the laundry: cuts every lamp at once. */
 export const fusePanel = { x: 650, y: -147, stand: { x: 650, y: -112 } };

@@ -215,31 +215,35 @@ Sampai Phase 2 seluruh lokasi gelap dan satu-satunya cahaya adalah dua senter. D
 
 ---
 
-### 3.7 Matriks visual gelap dan terang (audit setelah 3A)
+### 3.7 Matriks visual gelap dan terang (audit setelah 3A) [DIKUNCI]
 
-Perbandingan visual: `docs/playtest/28_light_audit.png` (dibuat dengan `tools/light_audit.cjs`). "Terlihat" = berapa persen gambar lantai tembus fog (fog berwarna #05080c, 0% = hitam).
+Perbandingan visual: `docs/playtest/28_light_audit.png` (sesudah) dan `28_light_audit_before.png` (sebelum), dibuat dengan `tools/light_audit.cjs`. "Terlihat" = berapa persen gambar lantai tembus fog (0% = hitam).
 
-| No | Area | Di layar (sekarang) | Penjaga melihat pemain di sini |
-|---|---|---|---|
-| 1 | Belum dijelajahi | Hitam (0%) | Menurut aturan baris lain |
-| 2 | Sudah dijelajahi, tidak diterangi apa pun (memori) | 50%, tanpa tint, tanpa desaturasi | — |
-| 3 | Radius dekat pemain, senter mati | 86% | Gelap: 96 u, jongkok 64 u |
-| 4 | Sorotan senter pemain di gelap | 100% dekat pemain, ±65% di ujung, + cahaya hangat | Senter menyala: 300 u. Cahayanya di dinding dan lantai dicurigai |
-| 5 | Ruangan terang, dalam garis pandang | 94% + cahaya hangat pucat | 400 u |
-| 6 | Ruangan terang + senter pemain | 94–100%. Sorotan hampir tidak terlihat | 400 u (senter tidak menambah). Cahaya senter di ruangan terang tidak dicurigai |
-| 7 | Ruangan terang, di luar garis pandang | 50%, sama persis dengan baris 2 | — |
-| 8 | Sorotan senter penjaga, dalam garis pandang | Seperti baris 4, juga di area yang belum dijelajahi. Tidak tercatat sebagai memori | — |
-| 9 | Penjaga | Gelap: siluet biru gelap + halo. Di cahaya mana pun (senter pemain, ruangan terang): penuh | — |
+| No | Area | Di layar | HUD | Penjaga melihat pemain di sini |
+|---|---|---|---|---|
+| 1 | Belum dijelajahi | Hitam (0%) | – | Menurut aturan baris lain |
+| 2 | Memori, tidak diterangi | ±40%, tint dingin kebiruan (sebelum audit 50%, tanpa tint) | – | – |
+| 3 | Radius dekat, senter mati | 86% | GELAP | Gelap: 96 u, jongkok 64 u |
+| 4 | Sorotan senter pemain di gelap | 100% dekat, ±65% di ujung, + cahaya hangat | SENTER MENYALA | 300 u. Cahayanya di dinding dan lantai dicurigai |
+| 5 | Ruangan terang, dalam garis pandang | 94% + cahaya hangat pucat | TERANG | 400 u |
+| 6 | Cahaya merembes dari pintu ruangan terang | 40 u ke ruangan sebelah, memudar dari pintu | TERANG di 20 u pertama | 400 u di 20 u pertama |
+| 7 | Ruangan terang + senter pemain | 94–100%, dengan garis tepi sorotan yang hangat | TERANG | 400 u. Cahaya senter di ruangan terang tidak dicurigai |
+| 8 | Memori ruangan yang terakhir terlihat terang | ±55% + cahaya hangat tipis. Diperbarui setiap kali ruangan itu terlihat lagi (terang atau gelap) | – | – |
+| 9 | Sorotan senter penjaga | Seperti baris 4, juga di area belum dijelajahi. Tidak masuk memori. Di ruangan terang: garis tepi sorotan + kerucut pandang (±0,9 rad, 400 u) yang samar | – | – |
+| 10 | Penjaga | Gelap: siluet biru gelap + halo. Di cahaya mana pun: penuh | – | – |
+| 11 | Bersembunyi (lemari, ranjang) | Vignette | TERSEMBUNYI | Tidak terlihat |
 
-**Kesalahan yang ditemukan dan sudah diperbaiki:**
-- Kilau barang (botol, kunci) digambar di atas fog. Sejak 3A barang di ruangan terang dianggap "diterangi" tanpa cek garis pandang, jadi kilaunya bisa terlihat menembus dinding. Sekarang kilau butuh garis pandang.
-- Saat listrik padam (kondisi atau sekring dicabut) saklar tetap menawarkan MATIKAN / NYALAKAN dan hanya berbunyi klik. Sekarang saklar tidak ditawarkan tanpa listrik.
+Indikator HUD ada di bawah bar stamina: ikon mata yang makin terbuka dari GELAP ke TERANG, dengan nama tingkatnya.
 
-**Masalah keterbacaan (usulan, belum diubah):**
-- **A. Memori ruangan terang = memori ruangan gelap** (baris 7 = baris 2). Pemain tidak bisa mengingat ruangan mana yang terang untuk merencanakan rute.
-- **B. Pemain tidak tahu seberapa terlihat dirinya.** Terang atau gelap hanya bisa ditebak dari lantai di sekitarnya, dan di ambang pintu batasnya tajam di garis tengah pintu.
-- **C. Di ruangan terang, sorotan senter (pemain dan penjaga) hampir hilang** (baris 6, gambar 4 dan 7). Arah pandang penjaga, alat utama membaca penjaga, tidak terbaca di ruangan terang. Pemain juga bisa lupa senternya menyala, lalu ketahuan begitu keluar ke koridor gelap.
-- **D. Memori belum sesuai Bagian 3.4** (gelap, desaturasi, tint dingin kebiruan). Sekarang hanya digelapkan.
+**Kesalahan yang ditemukan dan diperbaiki:**
+- Kilau barang di atas fog bisa terlihat menembus dinding di ruangan terang. Sekarang butuh garis pandang.
+- Saat listrik padam (kondisi atau sekring dicabut) saklar tetap ditawarkan dan hanya berbunyi klik. Sekarang tidak ditawarkan.
+
+**Masalah keterbacaan yang ditemukan dan solusinya:**
+- A. Memori ruangan terang sama dengan memori gelap → baris 8.
+- B. Pemain tidak tahu seberapa terlihat dirinya, dan batas terang di pintu tajam → indikator HUD dan cahaya merembes (baris 6). Bagian rembesan yang dihitung terang sama dengan bagian yang terlihat terang, supaya layar dan aturan tidak berbeda.
+- C. Sorotan senter hilang di ruangan terang → garis tepi sorotan dan kerucut pandang penjaga (baris 7 dan 9).
+- D. Memori belum dingin kebiruan seperti Bagian 3.4 → tint biru (baris 2). Desaturasi tidak dibuat karena butuh shader yang berat di HP.
 
 ## 4. CHARACTER MOVEMENT SYSTEM
 

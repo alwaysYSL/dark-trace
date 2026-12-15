@@ -19,7 +19,15 @@ const TEXT = '#d8d4c8';
 const HUD = 1.25;          // HUD scale (mockup v3)
 const ICON_COL = { '?': 0xc9a14a, '!': 0xb5473f, search: 0x9a978f } as const;
 const HIDE_FADE = 0.25;
-const ACT_FADE = 0.15;     // s: the interact button fades in when something is in reach, out when nothing is (GDD 4.3)    // s: the hiding vignette fades in / out
+const ACT_FADE = 0.15;
+// how visible the player is (GDD 3.7 B), under the stamina bar
+const EXPOSURE = {
+  gelap: { text: 'GELAP', col: 0x7d93a3, open: 0.25 },
+  senter: { text: 'SENTER MENYALA', col: 0xc9a14a, open: 0.75 },
+  terang: { text: 'TERANG', col: 0xd07a3a, open: 1 },
+  sembunyi: { text: 'TERSEMBUNYI', col: 0x5f93a8, open: 0 },
+} as const;
+const ACT_FADE_UNUSED = 0;     // s: the interact button fades in when something is in reach, out when nothing is (GDD 4.3)    // s: the hiding vignette fades in / out
 
 export class UIScene extends Phaser.Scene {
   private u = 1;
@@ -35,6 +43,8 @@ export class UIScene extends Phaser.Scene {
   private crouchBtn!: Phaser.GameObjects.Container;
   private crouchG!: Phaser.GameObjects.Graphics;
   private staminaLabel!: Phaser.GameObjects.Text;
+  private exposureLabel!: Phaser.GameObjects.Text;
+  private shownExposure = '';
   private actBtn!: Phaser.GameObjects.Container;
   private actG!: Phaser.GameObjects.Graphics;
   private throwBtn!: Phaser.GameObjects.Container;
@@ -76,6 +86,7 @@ export class UIScene extends Phaser.Scene {
     this.hud = this.add.graphics();
     this.healthLabel = this.add.text(0, 0, 'HEALTH', { fontFamily: 'sans-serif', fontStyle: '600', color: TEXT }).setOrigin(0, 1);
     this.staminaLabel = this.add.text(0, 0, 'STAMINA', { fontFamily: 'sans-serif', fontStyle: '600', color: TEXT }).setOrigin(0, 1);
+    this.exposureLabel = this.add.text(0, 0, '', { fontFamily: 'sans-serif', fontStyle: '700', color: TEXT }).setOrigin(0, 0.5);
     this.edgeIcon = this.add.graphics();
     this.edgeText = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: '800', color: '#c9a14a' }).setOrigin(0.5).setVisible(false);
     this.message = this.add.text(0, 0, '', { fontFamily: 'sans-serif', fontStyle: 'bold', color: TEXT, stroke: '#000000', strokeThickness: 5 }).setOrigin(0.5).setAlpha(0);
@@ -144,6 +155,7 @@ export class UIScene extends Phaser.Scene {
     this.seenText.setFontSize(fs(30)).setPosition(W / 2, 100 * u);
     this.healthLabel.setFontSize(fs(12 * HUD)).setPosition(28 * HUD * u, (34 - 5) * HUD * u);
     this.staminaLabel.setFontSize(fs(12 * HUD)).setPosition(28 * HUD * u, (70 - 5) * HUD * u);
+    this.exposureLabel.setFontSize(fs(11 * HUD)).setPosition(50 * HUD * u, 100 * HUD * u);
     this.edgeText.setFontSize(fs(24));
     this.message.setFontSize(fs(26)).setPosition(W / 2, H * 0.32);
     this.hint.setFontSize(fs(13)).setPosition(24 * u, H - 12 * u);
@@ -445,6 +457,17 @@ export class UIScene extends Phaser.Scene {
     hb.fillStyle(0x000000, 0.55).fillRoundedRect(28 * k, 70 * k, 180 * k, 12 * k, 6 * k);
     const sv = controls.stamina / 100;
     if (sv > 0.01) hb.fillStyle(0x6e9a8f, controls.exhausted ? 0.45 : 1).fillRoundedRect(30 * k, 72 * k, 176 * k * sv, 8 * k, Math.min(4 * k, 88 * k * sv));
+    // exposure: an eye that opens wider the more visible the player is, and its name
+    const ex = EXPOSURE[controls.exposure], ex0 = 39 * k, ey = 100 * k, ew = 9 * k, eh = 5.5 * k * Math.max(0.12, ex.open);
+    hb.fillStyle(0x000000, 0.45).fillRoundedRect(28 * k, 91 * k, 22 * k, 18 * k, 5 * k);
+    hb.lineStyle(1.8 * k, ex.col, 1).beginPath();
+    hb.moveTo(ex0 - ew, ey); hb.lineTo(ex0 - ew * 0.5, ey - eh); hb.lineTo(ex0 + ew * 0.5, ey - eh); hb.lineTo(ex0 + ew, ey);
+    hb.lineTo(ex0 + ew * 0.5, ey + eh); hb.lineTo(ex0 - ew * 0.5, ey + eh); hb.closePath(); hb.strokePath();
+    if (ex.open > 0.2) hb.fillStyle(ex.col, 1).fillCircle(ex0, ey, Math.min(eh, 3 * k));
+    if (controls.exposure !== this.shownExposure) {
+      this.shownExposure = controls.exposure;
+      setTextColor(this.exposureLabel, '#' + ex.col.toString(16).padStart(6, '0')).setText(ex.text);
+    }
 
     // hiding: soft dark edges (one smooth gradient, so there are no bands), fading in and out
     const hk = Phaser.Math.Clamp(this.hideK + (controls.hidden ? 1 : -1) * (dt / HIDE_FADE), 0, 1);

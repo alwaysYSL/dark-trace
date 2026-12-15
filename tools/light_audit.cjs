@@ -40,7 +40,6 @@ const shots = [
       const s = window.game.scene.getScene('Game');
       s.lamps.setMains(mains);
       const g = s.guard; g.reset(); Object.assign(g, gu, { hold: true });
-      window.game.scene.getScene('UI').scene.setVisible(false);
     }, [mains, gu]);
     for (const q of explore) {
       await page.evaluate((q) => { const s = window.game.scene.getScene('Game'); Object.assign(s.player, q, { vx: 0, vy: 0 }); s.lastLight.x = NaN; }, q);
