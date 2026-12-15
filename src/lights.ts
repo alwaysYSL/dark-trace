@@ -65,7 +65,8 @@ export class Lights {
 
   /** What the player could use here (for Mission.nearest). The panel only works while the building has power. */
   targets(): { t: LightTarget; x: number; y: number }[] {
-    const out: { t: LightTarget; x: number; y: number }[] = this.lamps.map((l, i) => ({ t: { kind: 'switch', i }, x: l.sw.x, y: l.sw.y }));
+    // without power (blackout, or the fuse pulled) a switch does nothing, so it is not offered
+    const out: { t: LightTarget; x: number; y: number }[] = this.power ? this.lamps.map((l, i) => ({ t: { kind: 'switch', i }, x: l.sw.x, y: l.sw.y })) : [];
     if (this.mains) out.push({ t: { kind: 'panel' }, x: fusePanel.x, y: fusePanel.y });
     return out;
   }

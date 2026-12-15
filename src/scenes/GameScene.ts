@@ -91,6 +91,7 @@ const OBJ_EXIT = 'Keluar lewat pintu utama (ujung utara koridor)';
 const LAMP_BRIGHTNESS = 0.88;
 const WARM_LAMP = 0.05, WARM_LAMP_CORE = 0.05;
 const NOTICE_ROOM = 450;              // the guard notices a dark room it can see the middle of from this far
+const GUARD_LIGHT_STEP = 1 / 30;     // s: guard-only light changes are redrawn at most this often
 const FOG_SCALE = 0.5;
 const EXPLORED_REVEAL = 0.5;          // how much an explored area is uncovered (0..1)
 
@@ -120,6 +121,8 @@ export class GameScene extends Phaser.Scene {
   private warmG!: Phaser.GameObjects.Graphics;
   private warm!: Phaser.GameObjects.RenderTexture;
   private fog!: Phaser.GameObjects.RenderTexture;
+  private fogSrc!: Phaser.GameObjects.RenderTexture;
+  private warmSrc!: Phaser.GameObjects.RenderTexture;
   private explored!: Phaser.GameObjects.RenderTexture;
   private light!: Phaser.GameObjects.RenderTexture;
   private beamFade!: Phaser.GameObjects.Image;
@@ -139,6 +142,9 @@ export class GameScene extends Phaser.Scene {
   private lampG!: Phaser.GameObjects.Graphics;
   private lampLight!: Phaser.GameObjects.RenderTexture;
   private lastLamps = -1;
+  private sightBox = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity };
+  private guardLightOn = true;
+  private guardBuiltAt = -1;
   private peek = { x: 0, y: 0 };
   private camTarget = { x: playerStart.x, y: playerStart.y };
   private guardLit = 0;                  // 0 = dark silhouette, 1 = fully in the player's light
@@ -244,10 +250,13 @@ export class GameScene extends Phaser.Scene {
     this.guardLight = setupRT(this.make.renderTexture({ width: fw, height: fh }, false));
     this.lampG = this.make.graphics({}, false);
     this.lampLight = setupRT(this.make.renderTexture({ width: fw, height: fh }, false)).setAlpha(LAMP_BRIGHTNESS);
+    // The fog and the warm glow are blurred once when they change (drawn from an off-screen copy that has the
+    // blur filter), not every frame: a filter on a displayed object runs on every frame (GDD 15.4).
+    this.fogSrc = setupRT(this.make.renderTexture({ width: fw, height: fh }, false));
     this.fog = setupRT(this.add.renderTexture(0, 0, fw, fh)).setDepth(D.fog);
     if (this.renderer.type === Phaser.WEBGL) {
-      this.fog.enableFilters();
-      this.fog.filters!.internal.addBlur(0, 2, 2, 1);
+      this.fogSrc.enableFilters();
+      this.fogSrc.filters!.internal.addBlur(0, 2, 2, 1);
     }
     this.beamFade = this.make.image({ key: this.makeBeamFadeTexture(), add: false });
     // what the player can't see (walls in the way): the guard's light is cut out of it
@@ -257,10 +266,11 @@ export class GameScene extends Phaser.Scene {
     this.guardConeG = this.make.graphics({}, false);
     // warm glow of both flashlights (soft: quarter resolution + blur)
     this.warmG = this.make.graphics({}, false);
+    this.warmSrc = setupRT(this.make.renderTexture({ width: ww, height: wh }, false), WARM_SCALE);
     this.warm = setupRT(this.add.renderTexture(0, 0, ww, wh), WARM_SCALE).setDepth(D.warm).setBlendMode(Phaser.BlendModes.ADD);
     if (this.renderer.type === Phaser.WEBGL) {
-      this.warm.enableFilters();
-      this.warm.filters!.internal.addBlur(0, 1, 1, 1);
+      this.warmSrc.enableFilters();
+      this.warmSrc.filters!.internal.addBlur(0, 1, 1, 1);
     }
     this.traceG = this.add.graphics().setDepth(D.trace);
 
@@ -568,7 +578,8 @@ export class GameScene extends Phaser.Scene {
     }
     m.update(dt, (x, y) => this.makeNoise(x, y, BREAK_NOISE.range * this.floorNoiseAt(x, y), BREAK_NOISE.amount));
     this.lamps.draw(t && (t.kind === 'switch' || t.kind === 'panel') ? t : null);
-    m.draw(this.target, this.hiddenIn, (x, y) => this.inLight(x, y), this.clock,
+    // glints are drawn above the fog: only for items the player can actually see (lit rooms are not limited by sight)
+    m.draw(this.target, this.hiddenIn, (x, y) => this.inLight(x, y) && hasLineOfSight(this.segs, p.x, p.y, x, y), this.clock,
       aimTo ? { from: { x: p.x, y: p.y }, to: aimTo } : null);
   }
 
@@ -697,6 +708,14 @@ export class GameScene extends Phaser.Scene {
       !(Math.abs(p.x - last.x) < 0.3 && Math.abs(p.y - last.y) < 0.3 && Math.abs(p.face - last.face) < 0.004 && on === last.on);
     const guardChanged = playerChanged || !(Math.abs(g.x - lg.x) < 0.3 && Math.abs(g.y - lg.y) < 0.3 && Math.abs(g.face - lg.face) < 0.004) || pursuit !== lg.pursuit;
     if (!guardChanged) return;
+    // The guard's light only matters where the player can see. While its beam can't reach the player's
+    // sight area there is nothing to redraw; while it can, guard-only changes are redrawn at most 30 times a second.
+    const R = GUARD.beamRange, sb = this.sightBox;
+    const guardInView = g.x + R >= sb.x0 && g.x - R <= sb.x1 && g.y + R >= sb.y0 && g.y - R <= sb.y1;
+    if (!playerChanged) {
+      if (!guardInView && !this.guardLightOn) return;
+      if (guardInView && this.clock - this.guardBuiltAt < GUARD_LIGHT_STEP) return;
+    }
 
     if (playerChanged) {
       Object.assign(last, { x: p.x, y: p.y, face: p.face, on });
@@ -706,7 +725,14 @@ export class GameScene extends Phaser.Scene {
       this.lightSamples = this.sampleBeam(this.conePoly).filter((q) => !this.lamps.litAt(q.x, q.y));
       this.nearG.clear(); this.fillPoly(this.nearG, this.nearPoly, 0xffffff, 1);
       this.coneG.clear(); this.fillPoly(this.coneG, this.conePoly, 0xffffff, 1);
-      this.sightG.clear(); this.fillPoly(this.sightG, circlePolygon(this.segs, p.x, p.y, SIGHT_RANGE, 240), 0xffffff, 1);
+      const sight = circlePolygon(this.segs, p.x, p.y, SIGHT_RANGE, 240);
+      this.sightG.clear(); this.fillPoly(this.sightG, sight, 0xffffff, 1);
+      const sbox = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      for (let i = 0; i < sight.length; i += 2) {
+        sbox.x0 = Math.min(sbox.x0, sight[i]); sbox.x1 = Math.max(sbox.x1, sight[i]);
+        sbox.y0 = Math.min(sbox.y0, sight[i + 1]); sbox.y1 = Math.max(sbox.y1, sight[i + 1]);
+      }
+      this.sightBox = sbox;
       this.outside.clear().fill(0xffffff, 1).erase(this.sightG).render();
 
       // lit rooms (GDD 3.6): the part the player can see is visible, and remembered as explored
@@ -729,10 +755,19 @@ export class GameScene extends Phaser.Scene {
 
     // the guard's flashlight: same mask and fade, but only where the player has a line of sight
     Object.assign(lg, { x: g.x, y: g.y, face: g.face, pursuit });
-    this.guardPoly = conePolygon(this.segs, g.x, g.y, g.face, GUARD.beamHalf, GUARD.beamRange, 64);
-    this.guardConeG.clear(); this.fillPoly(this.guardConeG, this.guardPoly, 0xffffff, 1);
-    this.beamFade.setPosition(g.x, g.y).setScale((1 / FOG_SCALE) * (GUARD.beamRange / CONE_RANGE));
-    this.guardLight.clear().draw(this.guardConeG).erase(this.outside).erase(this.beamFade).render();
+    this.guardBuiltAt = this.clock;
+    // the sight box is computed from the walls around the player, so it is recomputed with the player's light above
+    const inView = g.x + R >= this.sightBox.x0 && g.x - R <= this.sightBox.x1 && g.y + R >= this.sightBox.y0 && g.y - R <= this.sightBox.y1;
+    if (inView) {
+      this.guardPoly = conePolygon(this.segs, g.x, g.y, g.face, GUARD.beamHalf, GUARD.beamRange, 64);
+      this.guardConeG.clear(); this.fillPoly(this.guardConeG, this.guardPoly, 0xffffff, 1);
+      this.beamFade.setPosition(g.x, g.y).setScale((1 / FOG_SCALE) * (GUARD.beamRange / CONE_RANGE));
+      this.guardLight.clear().draw(this.guardConeG).erase(this.outside).erase(this.beamFade).render();
+    } else if (this.guardLightOn) {
+      this.guardPoly = [];
+      this.guardLight.clear().render();
+    }
+    this.guardLightOn = inView;
 
     // warm glow of both flashlights (the guard's turns redder while chasing)
     const wg = this.warmG.clear();
@@ -743,9 +778,11 @@ export class GameScene extends Phaser.Scene {
       wg.fillStyle(0xffe8c8, WARM_LAMP).fillRect(r.x, r.y, r.w, r.h);
       wg.fillStyle(0xffdcaa, WARM_LAMP_CORE).fillCircle(r.x + r.w / 2, r.y + r.h / 2, Math.min(r.w, r.h) * 0.38);
     }
-    this.warm.clear().draw(wg).erase(this.outside).render();
+    this.warmSrc.clear().draw(wg).erase(this.outside).render();
+    this.warm.clear().draw(this.warmSrc).render();
 
-    this.fog.clear().fill(0x05080c, 1).erase(this.explored).erase(this.light).erase(this.guardLight).erase(this.lampLight).render();
+    this.fogSrc.clear().fill(0x05080c, 1).erase(this.explored).erase(this.light).erase(this.guardLight).erase(this.lampLight).render();
+    this.fog.clear().draw(this.fogSrc).render();
   }
 
   /**

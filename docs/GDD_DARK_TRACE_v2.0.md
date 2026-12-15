@@ -215,6 +215,32 @@ Sampai Phase 2 seluruh lokasi gelap dan satu-satunya cahaya adalah dua senter. D
 
 ---
 
+### 3.7 Matriks visual gelap dan terang (audit setelah 3A)
+
+Perbandingan visual: `docs/playtest/28_light_audit.png` (dibuat dengan `tools/light_audit.cjs`). "Terlihat" = berapa persen gambar lantai tembus fog (fog berwarna #05080c, 0% = hitam).
+
+| No | Area | Di layar (sekarang) | Penjaga melihat pemain di sini |
+|---|---|---|---|
+| 1 | Belum dijelajahi | Hitam (0%) | Menurut aturan baris lain |
+| 2 | Sudah dijelajahi, tidak diterangi apa pun (memori) | 50%, tanpa tint, tanpa desaturasi | — |
+| 3 | Radius dekat pemain, senter mati | 86% | Gelap: 96 u, jongkok 64 u |
+| 4 | Sorotan senter pemain di gelap | 100% dekat pemain, ±65% di ujung, + cahaya hangat | Senter menyala: 300 u. Cahayanya di dinding dan lantai dicurigai |
+| 5 | Ruangan terang, dalam garis pandang | 94% + cahaya hangat pucat | 400 u |
+| 6 | Ruangan terang + senter pemain | 94–100%. Sorotan hampir tidak terlihat | 400 u (senter tidak menambah). Cahaya senter di ruangan terang tidak dicurigai |
+| 7 | Ruangan terang, di luar garis pandang | 50%, sama persis dengan baris 2 | — |
+| 8 | Sorotan senter penjaga, dalam garis pandang | Seperti baris 4, juga di area yang belum dijelajahi. Tidak tercatat sebagai memori | — |
+| 9 | Penjaga | Gelap: siluet biru gelap + halo. Di cahaya mana pun (senter pemain, ruangan terang): penuh | — |
+
+**Kesalahan yang ditemukan dan sudah diperbaiki:**
+- Kilau barang (botol, kunci) digambar di atas fog. Sejak 3A barang di ruangan terang dianggap "diterangi" tanpa cek garis pandang, jadi kilaunya bisa terlihat menembus dinding. Sekarang kilau butuh garis pandang.
+- Saat listrik padam (kondisi atau sekring dicabut) saklar tetap menawarkan MATIKAN / NYALAKAN dan hanya berbunyi klik. Sekarang saklar tidak ditawarkan tanpa listrik.
+
+**Masalah keterbacaan (usulan, belum diubah):**
+- **A. Memori ruangan terang = memori ruangan gelap** (baris 7 = baris 2). Pemain tidak bisa mengingat ruangan mana yang terang untuk merencanakan rute.
+- **B. Pemain tidak tahu seberapa terlihat dirinya.** Terang atau gelap hanya bisa ditebak dari lantai di sekitarnya, dan di ambang pintu batasnya tajam di garis tengah pintu.
+- **C. Di ruangan terang, sorotan senter (pemain dan penjaga) hampir hilang** (baris 6, gambar 4 dan 7). Arah pandang penjaga, alat utama membaca penjaga, tidak terbaca di ruangan terang. Pemain juga bisa lupa senternya menyala, lalu ketahuan begitu keluar ke koridor gelap.
+- **D. Memori belum sesuai Bagian 3.4** (gelap, desaturasi, tint dingin kebiruan). Sekarang hanya digelapkan.
+
 ## 4. CHARACTER MOVEMENT SYSTEM
 
 Pemain harus memiliki kontrol yang responsif dan mudah digunakan.
@@ -787,6 +813,7 @@ Baru di v2.0: sumber cahaya lokasi (lampu ruangan, saklar, sekring) di pipeline 
 - Pooling untuk objek yang sering dibuat dan dihancurkan.
 - **Banyak NPC (v2.0):** satu rig berisi ±25 gambar dan 5 pengecekan garis pandang per frame. Dengan 6–8 NPC, beban ini harus diukur di HP sejak Phase 3A. Opsi: rig ringan untuk NPC sipil, pengecekan visibilitas dibagi ke beberapa frame, NPC jauh diperbarui lebih jarang.
 - **Lampu ruangan** dihitung sekali (statis) dan hanya digambar ulang saat lampu berubah.
+- **Setelah audit 3A:** blur fog dan cahaya hangat dihitung sekali saat keduanya berubah, bukan setiap frame (filter pada objek yang tampil berjalan setiap frame). Cahaya penjaga tidak digambar ulang saat sorotannya tidak mungkin masuk area pandang pemain, dan perubahan yang hanya dari penjaga digambar ulang paling sering 30× per detik. Buffer jarak suara dipakai ulang (sebelumnya satu array 73 KB baru per langkah). Hasil headless: diam +33% FPS (10 → 13,3), frame p95 −45%; sambil memutar senter +12%.
 - Jangan memanggil `Text.setColor` atau `setText` dengan nilai yang sama setiap frame. Phaser mengunggah ulang tekstur teks setiap kali (lihat `src/text.ts`).
 
 ### 15.5 Strategi aset visual [USULAN]

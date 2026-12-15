@@ -12,6 +12,8 @@ export class NavGrid {
   readonly rows: number;
   private blocked: Uint8Array;
 
+  private scratch: Float64Array | null = null;
+
   constructor(private bounds: Rect, blockers: Rect[], radius: number, readonly cell = 12) {
     this.cols = Math.ceil(bounds.w / cell);
     this.rows = Math.ceil(bounds.h / cell);
@@ -78,8 +80,9 @@ export class NavGrid {
    * Dijkstra with 8 neighbours. Used for sound (path distance) and for picking search points.
    */
   distanceField(x: number, y: number, maxDist: number): Float64Array {
-    // Float64: with Float32 the stored distance rounds below the queued priority and cells get skipped
-    const dist = new Float64Array(this.cols * this.rows).fill(Infinity);
+    // Float64: with Float32 the stored distance rounds below the queued priority and cells get skipped.
+    // One buffer is reused for every call (each footstep makes one): the result is only valid until the next call.
+    const dist = (this.scratch ??= new Float64Array(this.cols * this.rows)).fill(Infinity);
     const s = this.nearestWalkable(x, y);
     if (s < 0) return dist;
     dist[s] = 0;
