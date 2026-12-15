@@ -93,10 +93,9 @@ const WARM_LAMP = 0.05, WARM_LAMP_CORE = 0.05;
 // GDD 3.7 (after the 3A audit)
 const MEMORY_LIT = 0.25;              // A: a room last seen lit is this much clearer in memory (fog 50% -> 37%) ...
 const MEMORY_WARM = 0.06;             // ... and keeps a faint warm wash
-const MEMORY_TINT = 0x3a5a7a, MEMORY_TINT_ALPHA = 0.22;   // D: memory (explored, not lit now) is cold and blue
-const EDGE_ALPHA = 0.38, GUARD_VIEW_FILL = 0.05, GUARD_VIEW_EDGE = 0.22;   // C: beams and the guard's view in lit rooms
 const NOTICE_ROOM = 450;              // the guard notices a dark room it can see the middle of from this far
 const GUARD_LIGHT_STEP = 1 / 30;     // s: guard-only light changes are redrawn at most this often
+const LIGHT_STEP = 1 / 30;           // s: the light and fog are rebuilt at most this often while the player moves (GDD 15.4)
 const FOG_SCALE = 0.5;
 const EXPLORED_REVEAL = 0.5;          // how much an explored area is uncovered (0..1)
 
@@ -148,16 +147,12 @@ export class GameScene extends Phaser.Scene {
   private lampLight!: Phaser.GameObjects.RenderTexture;
   private litMem!: Phaser.GameObjects.RenderTexture;    // what was last seen lit (GDD 3.7 A)
   private memWarm!: Phaser.GameObjects.RenderTexture;   // ... its warm wash, outside the player's sight
-  private notLitVersion = -1;
   private memWarmOn = false;
-  private edgeOn = false;
-  private notLit!: Phaser.GameObjects.RenderTexture;    // white where no lamp lights the floor
-  private edgeG!: Phaser.GameObjects.Graphics;
-  private beamEdge!: Phaser.GameObjects.RenderTexture;  // beam outlines and the guard's view inside lit rooms (C)
   private lastLamps = -1;
   private sightBox = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity };
   private guardLightOn = true;
   private guardBuiltAt = -1;
+  private lightBuiltAt = -1;
   private peek = { x: 0, y: 0 };
   private camTarget = { x: playerStart.x, y: playerStart.y };
   private guardLit = 0;                  // 0 = dark silhouette, 1 = fully in the player's light
@@ -264,7 +259,6 @@ export class GameScene extends Phaser.Scene {
     this.lampG = this.make.graphics({}, false);
     this.lampLight = setupRT(this.make.renderTexture({ width: fw, height: fh }, false)).setAlpha(LAMP_BRIGHTNESS);
     this.litMem = setupRT(this.make.renderTexture({ width: fw, height: fh }, false));
-    this.notLit = setupRT(this.make.renderTexture({ width: fw, height: fh }, false));
     // The fog and the warm glow are blurred once when they change (drawn from an off-screen copy that has the
     // blur filter), not every frame: a filter on a displayed object runs on every frame (GDD 15.4).
     this.fogSrc = setupRT(this.make.renderTexture({ width: fw, height: fh }, false));
@@ -288,8 +282,6 @@ export class GameScene extends Phaser.Scene {
       this.warmSrc.filters!.internal.addBlur(0, 1, 1, 1);
     }
     this.memWarm = setupRT(this.make.renderTexture({ width: ww, height: wh }, false), WARM_SCALE);
-    this.edgeG = this.make.graphics({}, false);
-    this.beamEdge = setupRT(this.add.renderTexture(0, 0, fw, fh)).setDepth(D.fog + 0.5).setBlendMode(Phaser.BlendModes.ADD);
     this.traceG = this.add.graphics().setDepth(D.trace);
 
     // camera
@@ -724,8 +716,10 @@ export class GameScene extends Phaser.Scene {
   private updateLightAndFog() {
     const p = this.player, g = this.guard, on = controls.flashlight, last = this.lastLight, lg = this.lastGuardLight;
     const pursuit = g.state === 'pursuit';
-    const playerChanged = this.lamps.version !== this.lastLamps ||
-      !(Math.abs(p.x - last.x) < 0.3 && Math.abs(p.y - last.y) < 0.3 && Math.abs(p.face - last.face) < 0.004 && on === last.on);
+    const urgent = this.lamps.version !== this.lastLamps || on !== last.on || Number.isNaN(last.x);   // switching a light: right away
+    const moved = !(Math.abs(p.x - last.x) < 0.3 && Math.abs(p.y - last.y) < 0.3 && Math.abs(p.face - last.face) < 0.004);
+    // moving or turning: at most 30 times a second (each rebuild is about a dozen passes over the fog textures)
+    const playerChanged = urgent || (moved && this.clock - this.lightBuiltAt >= LIGHT_STEP);
     const guardChanged = playerChanged || !(Math.abs(g.x - lg.x) < 0.3 && Math.abs(g.y - lg.y) < 0.3 && Math.abs(g.face - lg.face) < 0.004) || pursuit !== lg.pursuit;
     if (!guardChanged) return;
     // The guard's light only matters where the player can see. While its beam can't reach the player's
@@ -738,6 +732,7 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (playerChanged) {
+      this.lightBuiltAt = this.clock;
       Object.assign(last, { x: p.x, y: p.y, face: p.face, on });
       this.nearPoly = circlePolygon(this.segs, p.x, p.y, LIGHT_NEAR, 96);
       this.conePoly = on ? conePolygon(this.segs, p.x, p.y, p.face, CONE_HALF, CONE_RANGE, 80) : [];
@@ -765,7 +760,6 @@ export class GameScene extends Phaser.Scene {
         lg.fillGradientStyle(0xffffff, 0xffffff, 0xffffff, 0xffffff, a[0], a[1], a[2], a[3]).fillRect(sp.x, sp.y, sp.w, sp.h);
       }
       this.lampLight.clear().draw(lg).erase(this.outside).render();
-      if (this.notLitVersion !== this.lamps.version) { this.notLitVersion = this.lamps.version; this.notLit.clear().fill(0xffffff, 1).erase(lg).render(); }
       // memory of the lamps (A): a lamp room the player can see is remembered as it is now
       this.lamps.lamps.forEach((l, i) => {
         const r = l.rect, pts = [[0.5, 0.5], [0.2, 0.2], [0.8, 0.2], [0.2, 0.8], [0.8, 0.8]];
@@ -806,26 +800,6 @@ export class GameScene extends Phaser.Scene {
     }
     this.guardLightOn = inView;
 
-    // C: inside lit rooms the beams barely change the floor, so their outlines are drawn there, and the
-    // guard's view cone (what decides danger in a lit room) is shown faintly
-    const eg = this.edgeG.clear(), lit = this.lamps.litRects().length > 0;
-    if (lit) {
-      const strokePoly = (pts: number[], col: number, a: number, w: number) => {
-        if (pts.length < 6) return;
-        eg.lineStyle(w, col, a).beginPath(); eg.moveTo(pts[0], pts[1]);
-        for (let i = 2; i < pts.length; i += 2) eg.lineTo(pts[i], pts[i + 1]);
-        eg.closePath(); eg.strokePath();
-      };
-      strokePoly(this.conePoly, 0xffd9a0, EDGE_ALPHA, 3);
-      if (inView) {
-        const view = conePolygon(this.segs, g.x, g.y, g.face, GUARD.viewHalf, GUARD.roomLitRange, 48);
-        this.fillPoly(eg, view, 0xffffff, GUARD_VIEW_FILL);
-        strokePoly(view, 0xffffff, GUARD_VIEW_EDGE, 2);
-        strokePoly(this.guardPoly, pursuit ? 0xffb490 : 0xffd9a0, EDGE_ALPHA, 3);
-      }
-    }
-    if (lit) { this.beamEdge.clear().draw(eg).erase(this.notLit).erase(this.outside).render(); this.edgeOn = true; }
-    else if (this.edgeOn) { this.beamEdge.clear().render(); this.edgeOn = false; }
 
     // warm glow of both flashlights (the guard's turns redder while chasing)
     const wg = this.warmG.clear();
@@ -845,14 +819,10 @@ export class GameScene extends Phaser.Scene {
     this.warmSrc.render();
     this.warm.clear().draw(this.warmSrc).render();
 
-    // memory is tinted cold blue (D): the explored mask is drawn tinted into the fog before the lights are
-    // cut out of it, so lit areas lose the tint with the fog. Rooms remembered lit are clearer (A).
+    // rooms remembered lit are clearer in memory (A). Drawing into a texture is deferred to render(), so
+    // alpha changes on the drawn objects are only reset after it.
     this.litMem.setAlpha(MEMORY_LIT);
-    this.fogSrc.clear().fill(0x05080c, 1).erase(this.explored);
-    this.explored.setTint(MEMORY_TINT).setAlpha(MEMORY_TINT_ALPHA);
-    this.fogSrc.draw(this.explored).render();   // drawing is deferred to render(): flush before the tint is reset
-    this.explored.clearTint().setAlpha(EXPLORED_REVEAL);
-    this.fogSrc.erase(this.litMem).erase(this.light).erase(this.guardLight).erase(this.lampLight).render();
+    this.fogSrc.clear().fill(0x05080c, 1).erase(this.explored).erase(this.litMem).erase(this.light).erase(this.guardLight).erase(this.lampLight).render();
     this.litMem.setAlpha(1);
     this.fog.clear().draw(this.fogSrc).render();
   }
