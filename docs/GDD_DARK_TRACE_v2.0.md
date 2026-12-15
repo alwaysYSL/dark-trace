@@ -1,32 +1,30 @@
 # GAME DESIGN DOCUMENT — DARK TRACE
 
-**Concept GDD v1.1** · Mobile · Single Player · Mission Based
+**Concept GDD v2.0** · Mobile · Single Player · Contract Based
 
-> **Perubahan dari v1.0**
-> - Bagian 18: kelima keputusan desain sudah dikunci.
-> - Kamera dan visual diganti menjadi **top-down datar 2D**, mengikuti referensi gaya Bullet Echo (Bagian 3).
-> - Skema kontrol detail ditambahkan (Bagian 4.3).
-> - Aturan "tertangkap" dan checkpoint ditambahkan (Bagian 5.3).
-> - Teknologi diganti dari Unity ke **web stack (TypeScript + Phaser 4)** karena seluruh pengembangan dilakukan di Kiro Web (Bagian 15).
-> - Art direction berwarna pudar (Bagian 3.4), Trace System baru (Bagian 3.5), dan strategi aset visual (Bagian 15.5).
-> - Roadmap dan MVP disesuaikan (Bagian 16–17).
-> - Bagian 19 baru: pertanyaan terbuka.
+> **Perubahan dari v1.1 (arah baru: stealth berbasis kontrak)**
+> - Konsep diganti dari *tactical stealth survival* menjadi **tactical stealth berbasis kontrak**: pemain adalah operator bayaran yang menyusup ke lokasi yang terus bereaksi terhadap tindakannya (pengantar, Bagian 1–2).
+> - Sistem baru: kondisi lokasi dan sumber cahaya (3.6), eskalasi lokasi dan polisi (5.6), saksi dan laporan (5.7), serangan senyap (5.8), tubuh (5.9).
+> - Keputusan terkunci no. 1 dibuka dan diganti: pemain bisa **melumpuhkan dan membunuh** lewat serangan senyap, tanpa adu tembak (Bagian 18).
+> - Bagian 7–14 ditulis ulang: perlengkapan, kondisi operator, tipe NPC, kontrak dan lokasi, bayaran dan rating, progression, HUD, audio.
+> - Roadmap baru mulai Phase 3: satu kontrak pertama yang lengkap (*vertical slice*) di apartemen yang sudah ada (Bagian 16–17).
+> - Sistem Phase 1–2 (kamera, cahaya, fog, gerak, deteksi, sembunyi, botol) tetap dipakai tanpa perubahan. Nomor bagiannya juga tetap, karena kode merujuk ke nomor itu.
 >
-> Penanda status: **[DIKUNCI]** = sudah diputuskan. **[USULAN]** = rekomendasi yang belum dikonfirmasi.
+> Penanda status: **[DIKUNCI]** = sudah diputuskan. **[USULAN]** = rekomendasi yang belum dikonfirmasi. Angka bertanda [USULAN] adalah nilai awal untuk prototipe dan akan disetel saat playtest.
 
 ---
 
 ## DARK TRACE
 
-**Tactical Stealth Survival**
+**Tactical Stealth Contracts**
 
-*See the danger. Hear the footsteps. Plan your escape.*
+*Read the house. Leave no trace. Get paid.*
 
-DARK TRACE adalah game mobile top-down tactical stealth survival. Pemain berperan sebagai penyintas yang menjalankan berbagai misi di lokasi berbahaya, menghadapi musuh manusia, mencari persediaan, menghindari deteksi, mengalihkan perhatian penjaga, dan menyelesaikan objektif tanpa harus bertarung.
+DARK TRACE adalah game mobile top-down tactical stealth berbasis kontrak. Pemain adalah operator bayaran yang menerima kontrak dari klien. Tergantung kontraknya, ia bertindak sebagai pencuri, penyusup, pengumpul informasi, atau pembunuh bayaran.
 
-Game ini mengadopsi beberapa prinsip desain Bullet Echo: kamera top-down, limited visibility, pembacaan situasi melalui informasi visual, dan kontrol mobile yang sederhana. Gaya visualnya juga terinspirasi Bullet Echo (lihat Bagian 3.4).
+Setiap lokasi hidup dan bereaksi. Rumah pejabat korup, kantor, atau klub malam punya penghuni dengan rutinitas, satpam, lampu yang menyala atau mati, dan telepon. Pemain yang terlalu berisik membuat seseorang curiga. Orang itu bisa mulai mencari, membangunkan yang lain, atau menelepon polisi. Situasi memburuk secara bertahap dan terlihat jelas, dan pemain harus menyesuaikan rencananya: menyelesaikan kontrak dengan lebih hati-hati, atau keluar sebelum terlambat.
 
-Namun, identitas gameplay DARK TRACE sepenuhnya berfokus pada stealth, eksplorasi, dan survival.
+Game ini mengadopsi beberapa prinsip desain Bullet Echo: kamera top-down, limited visibility, pembacaan situasi melalui informasi visual, dan kontrol mobile yang sederhana. Identitas gameplay DARK TRACE adalah stealth lewat cahaya dan suara, di lokasi yang bereaksi.
 
 ---
 
@@ -37,49 +35,49 @@ Namun, identitas gameplay DARK TRACE sepenuhnya berfokus pada stealth, eksploras
 | Elemen | Deskripsi |
 |---|---|
 | Nama | DARK TRACE |
-| Genre | Tactical Stealth Survival |
+| Genre | Tactical Stealth, berbasis kontrak |
 | Platform | Android / iOS (prototipe dimainkan di browser ponsel) |
 | Mode | Single Player **[DIKUNCI]** |
 | Kamera | Top-down penuh (90°), datar, tidak berputar **[DIKUNCI]** |
 | Orientasi | Landscape **[DIKUNCI]** |
 | Visual | Stylized 2D top-down, flat, berwarna pudar/muted untuk kesan tegang (terinspirasi Bullet Echo) **[DIKUNCI]** |
-| Struktur | Mission-based |
-| Tema | Modern survival, suspense |
-| Target sesi | 5–12 menit per misi |
-| Kontrol | Floating joystick + tombol aksi kontekstual (Bagian 4.3) |
+| Struktur | Kontrak di lokasi yang dirancang tangan, dengan kondisi yang berubah (Bagian 10) **[DIKUNCI]** |
+| Tema | Kriminal modern, kota yang korup, suspense |
+| Target sesi | 6–15 menit per kontrak |
+| Kontrol | Fixed joystick + tombol aksi kontekstual (Bagian 4.3) |
 | Teknologi | TypeScript + Phaser 4 (web), dibungkus Capacitor untuk Android/iOS **[DIKUNCI]** |
 
 ### 1.2 Pilar utama gameplay
 
-1. **Tactical Awareness**: Pemain harus memahami lingkungan, posisi penjaga, jalur patroli, dan sumber suara.
-2. **Stealth & Evasion**: Menghindari penglihatan musuh, bersembunyi, menyelinap, dan mencari jalur alternatif.
-3. **Resource Management**: Mengelola baterai, obat, stamina, kapasitas inventori, dan alat pengalih perhatian.
-4. **Environmental Interaction**: Memanfaatkan benda, pintu, panel listrik, dan lingkungan untuk menciptakan peluang.
-5. **Mission Completion**: Menyelesaikan objektif, mengumpulkan informasi, dan keluar hidup-hidup.
+1. **Baca situasi**: cahaya, suara, rutinitas penghuni, dan jalur patroli memberi tahu pemain kapan dan ke mana harus bergerak.
+2. **Lokasi yang bereaksi**: setiap kesalahan menaikkan tingkat bahaya lokasi (Bagian 5.6). Situasi tidak pernah diam, dan pemain selalu tahu kenapa situasi berubah.
+3. **Bebas memilih pendekatan**: beberapa jalan masuk, beberapa cara mencapai tujuan, beberapa jalan keluar. Tidak ada satu solusi wajib.
+4. **Profesional yang bersih**: kerjakan kontraknya, jangan lebih. Korban selain target, saksi, dan polisi memotong bayaran (Bagian 11).
+5. **Manfaatkan lingkungan**: lampu, sekring, pintu, telepon, dan barang di sekitar adalah alat untuk menciptakan peluang.
 
 ---
 
 ## 2. GAMEPLAY CORE LOOP
 
-Gameplay utama harus sederhana untuk dipahami, tetapi memiliki banyak kemungkinan strategi.
+**Terima kontrak → masuk lokasi → tentukan pendekatan → menyusup → selesaikan tujuan → hadapi perubahan situasi → keluar → terima hasil.**
 
-**Core Gameplay Loop**
+1. **Terima kontrak**: briefing dari klien. Tujuan utama, tujuan tambahan, bayaran, kondisi lokasi (siang atau malam, listrik), dan intel yang tersedia (Bagian 10.3). Pemain memilih perlengkapan yang dibawa (Bagian 7).
+2. **Masuk lokasi**: pemain memilih titik masuk yang tersedia.
+3. **Tentukan pendekatan**: mengamati dulu. Di mana satpam, di mana penghuni, ruangan mana yang terang, di mana telepon.
+4. **Menyusup**: bergerak di gelap, menghindari sorotan dan ruangan terang, bersembunyi, mengalihkan perhatian, melumpuhkan bila perlu.
+5. **Selesaikan tujuan**: mencuri, memasang, memotret, atau menghabisi target.
+6. **Hadapi perubahan situasi**: tingkat bahaya lokasi naik saat pemain membuat kesalahan. Penghuni mencari, seseorang menelepon, polisi datang dan berpatroli. Situasi bisa memburuk sebelum atau sesudah tujuan selesai.
+7. **Keluar**: lewat salah satu titik keluar. Polisi tidak membuat kontrak gagal, tetapi membuat tujuan dan jalan keluar jauh lebih sulit dicapai.
+8. **Terima hasil**: rating, bayaran, bonus, dan potongan (Bagian 11).
 
-1. **Pilih Misi**: Tentukan karakter dan perlengkapan.
-2. **Masuki Area**: Amati lingkungan dan ancaman.
-3. **Eksplorasi & Stealth**: Menyelinap, looting, dan menghindari penjaga.
-4. **Selesaikan Objektif**: Cari item penting dan akses area baru.
-5. **Ekstraksi**: Temukan jalan keluar.
-6. **Hasil Misi & Progression**: Reward, XP, dan unlockable.
+Hal yang harus dipertahankan: pemain selalu bebas memilih pendekatan. Contoh untuk melewati satpam di depan ruang kerja:
+- Menunggu sampai satpam berpatroli menjauh.
+- Melempar botol ke ruangan sebelah.
+- Mematikan sekring supaya satpam pergi memeriksa panel listrik.
+- Masuk lewat jalur lain (dapur, laundry).
+- Melumpuhkannya dari belakang, lalu menyembunyikan tubuhnya.
 
-Hal yang harus dipertahankan: pemain selalu bebas memilih pendekatan.
-
-Misalnya, ada tiga cara untuk melewati penjaga:
-- Menunggu sampai penjaga berpatroli menjauh.
-- Melempar benda untuk mengalihkan perhatiannya.
-- Mencari jalur alternatif melalui ruangan lain.
-
-Tidak ada satu solusi wajib untuk setiap situasi.
+Tiap cara punya risiko berbeda, dan tidak ada satu solusi wajib untuk setiap situasi.
 
 ---
 
@@ -139,6 +137,8 @@ Mekanisme senter:
 
 Senter tidak boleh wajib. Pemain harus bisa menyelinap dalam gelap hanya dengan radius dekat dan pengetahuan tentang layout.
 
+Lokasi juga punya sumber cahaya lain: lampu ruangan dan cahaya siang (Bagian 3.6). Area yang diterangi sumber itu ikut menjadi Visible selama berada di garis pandang pemain.
+
 ### 3.3 Visual Language
 
 Indikator visual yang konsisten:
@@ -182,6 +182,35 @@ Mekanik khas yang sesuai nama "DARK TRACE": **suara musuh yang terdengar meningg
 - Jangkauan dengar pemain mengikuti aturan jarak jalur yang sama dengan pendengaran musuh (Bagian 5.1 B).
 
 Sistem ini menggantikan kebutuhan untuk "mendengar" lewat headphone. Pemain yang bermain tanpa suara tetap mendapat informasi yang sama.
+
+---
+
+### 3.6 Kondisi lokasi dan sumber cahaya [USULAN]
+
+Sampai Phase 2 seluruh lokasi gelap dan satu-satunya cahaya adalah dua senter. Di v2.0 cahaya menjadi bagian dari kondisi kontrak.
+
+**Kondisi kontrak** (dipilih di briefing, Bagian 10):
+
+| Kondisi | Cahaya | Akibat untuk stealth |
+|---|---|---|
+| Malam, listrik nyala | Sebagian ruangan berlampu (ruang tamu, dapur, koridor), kamar gelap | Gelap dan terang bercampur. Pemain merencanakan rute lewat ruangan gelap |
+| Malam, listrik mati | Semua gelap, hanya senter | Seperti Phase 2. Penghuni dan satpam memakai senter |
+| Siang (Phase 4) | Ruangan berjendela terang, ruangan tanpa jendela redup | Gelap jarang. Stealth bergantung pada garis pandang, penghalang, jadwal NPC, dan zona terlarang |
+
+**Lampu ruangan.**
+- Tiap ruangan berlampu punya satu saklar di dekat pintunya. Lampu menerangi seluruh ruangan itu (terhalang dinding, tidak tembus pintu).
+- Di area terang, pemain dianggap "terlihat jelas": penjaga di kerucut pandangnya melihat pemain sampai 400 u dengan laju meter 70/detik (sama dengan kondisi senter pemain menyala, Bagian 5.1 A). Jongkok di balik barang tetap menyembunyikan (5.4).
+- Lampu tidak membuka peta (Explored), sama seperti senter penjaga. Area terang yang ada di garis pandang pemain menjadi Visible.
+- Lampu digambar dengan cara yang sama dengan senter (masker cahaya + cahaya hangat lembut), lebih rata dan lebih pucat.
+
+**Saklar dan sekring** (alat pemain):
+- **Saklar** (AKSI: MATIKAN / NYALAKAN LAMPU): bunyi klik 1 C. NPC yang melihat lampu yang seharusnya menyala kini mati menjadi Curiga dan datang menyalakannya lagi (deteksi lingkungan, 5.1 C). Ini pengalih yang bagus, tapi memberi tahu bahwa ada sesuatu.
+- **Sekring** di panel listrik (laundry, garasi, atau gudang): mematikan semua lampu. Semua NPC menjadi Curiga. Satpam pergi ke panel untuk menyalakannya lagi (butuh ±20 detik), penghuni menyalakan senter atau HP. Ini umpan besar yang hanya bisa dipakai sekali per kontrak tanpa menaikkan eskalasi.
+
+**Siang hari (Phase 4).** Gelap jarang, jadi alat stealth lain harus kuat:
+- **Zona terlarang.** Di area publik (halaman, ruang tamu saat ada tamu) pemain tidak langsung dicurigai. Di area pribadi (ruang kerja, kamar tidur, brankas) pemain langsung dicurigai begitu terlihat.
+- Jadwal NPC, penghalang, dan bayangan dari furnitur besar.
+- Penyamaran (Bagian 18, keputusan 7) dibuat setelah siang hari berjalan.
 
 ---
 
@@ -253,13 +282,14 @@ Orientasi landscape, dua jempol.
 | Melihat sekitar | **Geser di separuh kanan layar** (di luar tombol). Karakter menghadap ke arah geseran, jadi senter ikut berputar, dan kamera bergeser hingga ±2,2 C ke arah itu untuk mengintip. Lepas jari: arah hadap kembali mengikuti gerak dan kamera kembali ke karakter. Bisa dipakai sambil berjalan |
 | Sprint | Dorong joystick melewati ring luar. Tidak perlu tombol |
 | Crouch | Tombol toggle JONGKOK (keyboard: C). Mengunci kecepatan ke kecepatan jongkok, dan di samping barang rendah membuat pemain tersembunyi (Bagian 5.4) |
-| Interact | Tombol terbesar, kontekstual (Open Door / Hide / Loot / Use). Aksi panjang seperti lockpick memakai *hold* |
+| Interact | Tombol terbesar, kontekstual: AMBIL / SEMBUNYI / KELUAR / BUKA / GELEDAH / MATIKAN LAMPU / SERET / KABUR. Aksi panjang (lockpick, menggeledah, melumpuhkan) memakai *hold* |
+| Serangan senyap | Muncul di belakang NPC (Bagian 5.8): AKSI menjadi **LUMPUHKAN**, dan tombol kecil kedua **HABISI** muncul di sebelahnya. Keduanya *hold* [USULAN, perlu mockup] |
 | Throw | Tekan lalu seret dari tombol untuk membidik (garis lintasan tampil), lepas untuk melempar, seret kembali ke tombol untuk batal |
 | Flashlight | Tombol toggle kecil |
 | Inventory | Quick slot di sisi kanan, ketuk untuk memakai |
 | Arah hadap | Mengikuti geseran "melihat sekitar" kalau sedang dipakai. Kalau tidak, mengikuti arah gerak. Saat diam, tetap ke arah terakhir |
 
-Tidak memakai stick kanan untuk membidik seperti Bullet Echo, karena tidak ada combat. Fungsi sisi kanan layar adalah melihat sekitar: memutar senter dan mengintip dengan kamera, tanpa harus berjalan ke arah itu.
+Tidak memakai stick kanan untuk membidik seperti Bullet Echo, karena tidak ada adu tembak. Serangan hanya serangan senyap jarak dekat (Bagian 5.8). Fungsi sisi kanan layar adalah melihat sekitar: memutar senter dan mengintip dengan kamera, tanpa harus berjalan ke arah itu.
 
 Catatan untuk Phase 2: pertimbangkan penalti kecil (misalnya kecepatan 80%) saat berjalan berlawanan arah hadap, supaya mengintip sambil mundur tetap ada risikonya.
 
@@ -322,15 +352,20 @@ Nilai awal (jarak dengar dalam jalur, bukan garis lurus) [USULAN Phase 2]:
 
 Musuh menyelidiki sumber suara sesuai kemampuan pendengarannya. Jarak suara dihitung berdasarkan jalur yang bisa dilalui (pathfinding), bukan garis lurus, sehingga suara tidak "tembus" dinding.
 
-**C. Environmental Detection**
+**C. Environmental Detection** [USULAN, Phase 3]
 
-Musuh bisa menemukan tanda aktivitas pemain:
-- Pintu yang sebelumnya tertutup kini terbuka.
-- Lampu yang dimatikan.
-- Barang yang berpindah.
-- Objek yang rusak.
+Di v2.0 ini menjadi bagian inti, karena lokasi harus bereaksi terhadap jejak pemain, bukan hanya terhadap pemain. NPC yang melihat (dengan aturan cahaya yang sama seperti melihat pemain) salah satu tanda ini bereaksi:
 
-Ini mekanik lanjutan setelah sistem stealth dasar selesai.
+| Tanda | Reaksi NPC | Eskalasi (5.6) |
+|---|---|---|
+| Lampu yang seharusnya menyala kini mati | Curiga, datang menyalakan | — |
+| Pintu yang seharusnya tertutup kini terbuka | Curiga, memeriksa ruangan | — |
+| Pecahan kaca, barang jatuh | Investigating | Naik ke Curiga |
+| Laci atau lemari tergeledah, brankas terbuka, barang hilang | Investigating, lalu lapor | Naik ke Waspada |
+| Orang pingsan | Membangunkannya | Naik ke Waspada |
+| Mayat | Lari dan menelepon polisi | Naik ke Waspada, panggilan polisi dimulai |
+
+Tiap NPC menyimpan apa yang "normal" (lampu nyala, pintu tertutup) dari rutinitasnya, jadi tanda hanya berarti kalau NPC itu tahu keadaan sebelumnya.
 
 ### 5.2 Enemy Awareness State
 
@@ -355,7 +390,9 @@ Perpindahan state [USULAN Phase 2]:
 
 ### 5.3 Tertangkap & Konsekuensi [DIKUNCI]
 
-- Pemain **tidak bisa melawan** (Bagian 18, keputusan 1).
+- Pemain tidak bisa melawan secara terbuka. Serangan senyap (5.8) hanya bisa dilakukan dari belakang NPC yang tidak menyadari pemain (Bagian 18, keputusan 1).
+- Polisi menangkap lebih keras: health −50 [USULAN].
+- Checkpoint tidak mengembalikan tingkat eskalasi lokasi. Kembali ke checkpoint tidak boleh menjadi cara menghapus kesalahan [USULAN].
 - Nilai awal [USULAN Phase 2]: health 100. Tertangkap = jarak antar tepi badan ≤ 12 u saat Pursuit (penjaga menjangkau). Pemain terdorong 60 u menjauh, penjaga tertegun 0,8 detik, pemain kebal 1,5 detik.
 - Saat penjaga dalam state Pursuit menjangkau pemain, pemain **tertangkap**: health berkurang (nilai awal: 35), pemain terdorong lepas, lalu mendapat jeda singkat tanpa bisa tertangkap lagi (sekitar 1,5 detik) untuk kabur.
 - Penjaga tetap di state Pursuit. Jika pemain berhasil memutus garis pandang dan bersembunyi, penjaga masuk ke Search.
@@ -395,6 +432,59 @@ Mockup: `docs/mockups/mockup_v4_sheet.png` (frame game asli + overlay usulan, di
 
 ---
 
+### 5.6 Eskalasi lokasi [USULAN, Phase 3]
+
+Selain status tiap NPC (5.2), lokasi punya **tingkat bahaya bersama**. Ini sistem yang membuat lokasi terasa hidup.
+
+| Tingkat | Pemicu (contoh) | Akibat |
+|---|---|---|
+| **Tenang** | — | Rutinitas normal |
+| **Curiga** | NPC Investigating tanpa menemukan apa-apa, pecahan kaca, sekring dimatikan | NPC berjalan lebih waspada (laju meter ×1,2), lebih sering berhenti dan melihat sekeliling, satpam memeriksa ruangan di dekatnya |
+| **Waspada** | Pemain terlihat jelas (Pursuit), barang hilang ditemukan, orang pingsan ditemukan | Semua NPC tahu ada penyusup. Satpam mencari aktif, penghuni mengunci diri atau berkumpul, lampu dinyalakan, pintu utama dikunci. Seseorang mulai berusaha menelepon |
+| **Polisi dipanggil** | Panggilan telepon selesai (5.7), mayat ditemukan | Hitungan mundur 60 detik sampai polisi tiba, tampil di HUD |
+| **Polisi di lokasi** | Hitungan habis | 2 polisi masuk, berpatroli dan mencari secara sistematis. 1 polisi menjaga pintu utama. Polisi membawa senter lebih kuat |
+
+Aturan:
+- **Terbaca.** Tingkat bahaya selalu tampil di HUD (Bagian 13), dengan pesan singkat penyebabnya ("Penghuni curiga", "Seseorang menelepon polisi!"). Pemain harus selalu tahu kenapa situasi memburuk.
+- **Bisa turun, terbatas.** Curiga turun ke Tenang setelah 45 detik tanpa kejadian baru. Waspada turun ke Curiga setelah 90 detik. Setelah polisi dipanggil, tingkat tidak turun lagi.
+- **Tidak menggagalkan kontrak** (Bagian 18, keputusan 2). Polisi membuat tujuan dan jalan keluar jauh lebih sulit, dan memotong bayaran (Bagian 11).
+- **Bisa dicegah.** Panggilan bisa dihentikan (5.7). Pemain yang cepat dan tenang masih bisa menyelamatkan situasi.
+
+### 5.7 Saksi dan laporan [USULAN, Phase 3]
+
+Informasi berpindah antar NPC. Rantai ini membuat lokasi bereaksi, dan memberi pemain titik untuk memutusnya.
+
+- **Penghuni sipil yang melihat pemain** tidak mengejar. Ia berteriak (suara 6 C, membuat NPC di sekitar Curiga), lari ke satpam atau ke telepon terdekat.
+- **Melapor ke satpam**: penghuni berjalan ke satpam. Setelah tiba, eskalasi naik ke Waspada dan satpam pergi ke titik terakhir pemain terlihat.
+- **Menelepon polisi**: NPC berjalan ke telepon rumah, atau memakai HP-nya setelah berdiri diam 3 detik. Panggilan berlangsung 8 detik, dengan ikon telepon di atas kepala NPC dan bar progres. Setelah selesai, eskalasi menjadi Polisi dipanggil.
+- **Memutus rantai:**
+  - Melumpuhkan NPC yang sedang menelepon atau berjalan untuk melapor.
+  - Memotong kabel telepon di kotak telepon (AKSI, tahan 2 detik): telepon rumah mati.
+  - Mengambil HP penghuni yang tergeletak (AKSI: AMBIL).
+  - Penghuni yang tidak punya HP dan teleponnya mati harus mencari satpam.
+- Satpam memakai radio. Satpam yang melihat pemain langsung menaikkan eskalasi ke Waspada, tanpa jalan kaki, dan baru menelepon polisi kalau kehilangan pemain dalam Search.
+
+### 5.8 Serangan senyap [USULAN, Phase 3]
+
+Pemain bisa **melumpuhkan** atau **membunuh** NPC (Bagian 18, keputusan 1). Tidak ada adu tembak, dan serangan hanya bisa dilakukan kalau NPC tidak menyadari pemain.
+
+- **Syarat:** pemain di belakang NPC (di luar kerucut pandang ±0,9 rad), jarak antar tepi badan ≤ 30 u, NPC tidak sedang Pursuit dan tidak melihat pemain.
+- **Lumpuhkan** (AKSI, tahan 1,2 detik): suara 1,5 C. NPC pingsan sampai kontrak selesai, kecuali dibangunkan NPC lain (5.1 C). NPC yang dibangunkan mengingat pemain dan menjadi saksi.
+- **Habisi** (tombol HABISI, tahan 0,8 detik): lebih cepat, suara 2 C, permanen. Mayat yang ditemukan langsung memulai panggilan polisi. Membunuh selain target memotong bayaran besar (Bagian 11).
+- **Gagal:** kalau NPC berbalik atau NPC lain melihat selama tombol ditahan, serangan batal. NPC itu langsung Pursuit (satpam) atau berteriak dan lari (sipil).
+- **Polisi** tidak bisa diserang (terlalu berbahaya, mereka berdua dan bersenjata). Pemain hanya bisa menghindari mereka [USULAN].
+- Animasi memakai IK rig pemain: kedua tangan ke leher NPC, NPC jatuh. Sprite tubuh tergeletak dibuat dari layer rig NPC.
+
+### 5.9 Tubuh [USULAN, Phase 3]
+
+- NPC pingsan atau tewas meninggalkan tubuh di lantai.
+- **SERET** (AKSI di dekat tubuh): pemain menyeret tubuh dengan kecepatan 50 u/detik. Tidak bisa sprint atau jongkok. Langkah terdengar seperti jalan.
+- **Menyembunyikan:** tubuh bisa dimasukkan ke lemari atau kolong ranjang (5.4). Tempat itu lalu terisi, dan pemain tidak bisa bersembunyi di sana lagi.
+- **Ditemukan:** NPC melihat tubuh dengan aturan cahaya yang sama seperti melihat pemain (5.1 A). Tubuh di ruangan gelap hanya terlihat dari dekat (96 u) atau kalau disorot senter. Tubuh di ruangan terang terlihat dari jauh.
+- Reaksi saat tubuh ditemukan ada di 5.1 C.
+
+---
+
 ## 6. DISTRACTION SYSTEM
 
 Sistem pengalihan perhatian akan menjadi fitur khas DARK TRACE.
@@ -415,169 +505,188 @@ Phase 2 hanya memakai **botol kaca** (`G1_glass_bottle`) [USULAN]:
 
 ### 6.2 Environmental Distraction
 
-Pemain juga bisa berinteraksi dengan lingkungan:
-- Mengaktifkan alarm.
-- Mematikan listrik.
-- Menyalakan televisi.
-- Mengaktifkan mesin.
-- Menjatuhkan benda dari rak.
+Lingkungan adalah alat pengalih yang tidak perlu dibawa (Bagian 3.6, 5.1 C):
+
+| Objek | Efek | Kapan tersedia |
+|---|---|---|
+| Saklar lampu | NPC yang tahu lampunya datang menyalakan | Phase 3 |
+| Sekring | Semua lampu mati, satpam ke panel listrik ±20 detik | Phase 3 |
+| Telepon rumah berdering (dari HP pemain, perlengkapan) | Penghuni terdekat datang mengangkat | Phase 4 |
+| TV / radio dinyalakan | Penghuni datang mematikan, suara menutupi langkah di ruangan itu | Phase 4 |
+| Alarm mobil di garasi | Satpam keluar memeriksa, eskalasi naik ke Curiga | Phase 4 |
 
 ### 6.3 Interaction Example
 
-Pemain melihat penjaga berada di depan pintu.
-1. Pemain mengambil kaleng.
-2. Mengarahkan lemparan ke ruangan sebelah.
-3. Kaleng menghasilkan suara.
-4. Penjaga memasuki ruangan untuk memeriksa.
-5. Pemain bergerak melalui jalur yang terbuka.
+Satpam berdiri di depan ruang kerja tempat brankas berada. Ruang tamu di sebelahnya terang.
+1. Pemain mematikan lampu ruang tamu dari saklar di koridor.
+2. Satpam melihat ruang tamu gelap, menjadi Curiga, lalu berjalan ke saklar.
+3. Pemain masuk ke ruang kerja lewat pintu dapur selama satpam membelakangi.
+4. Satpam menyalakan lampu dan kembali ke posnya, sekarang lebih waspada.
 
-Mekanik ini sebaiknya tidak selalu berhasil. Penjaga yang lebih berpengalaman bisa mengenali umpan suara yang berulang.
-
----
-
-## 7. LOOTING & INVENTORY SYSTEM
-
-### 7.1 Loot Categories
-
-| Kategori | Fungsi | Contoh |
-|---|---|---|
-| Medical | Memulihkan kesehatan | Bandage, Medkit |
-| Utility | Membantu eksplorasi | Battery, Lockpick |
-| Distraction | Mengalihkan musuh | Bottle, Noise Maker |
-| Survival | Memulihkan stamina atau kebutuhan | Food, Water |
-| Mission | Menyelesaikan objektif | Keycard, Documents |
-
-### 7.2 Inventory
-
-Inventory berbasis slot. Kapasitas awal: **6 slot**.
-
-Sebagian item bisa ditumpuk (stack), misalnya baterai dan perban. Item misi memakai slot tersendiri agar tidak mengganggu perlengkapan utama.
-
-### 7.3 Loot Randomization
-
-Tingkat kelangkaan: Common, Uncommon, Rare, Special.
-
-Item penting misi tidak boleh bergantung sepenuhnya pada keberuntungan. Pemain harus selalu punya cara yang masuk akal untuk menyelesaikan objektif.
+Mekanik ini sebaiknya tidak selalu berhasil. Umpan yang sama untuk kedua kalinya menaikkan eskalasi ke Curiga, dan NPC tipe lanjutan (Bagian 9) mengenali umpan berulang.
 
 ---
 
-## 8. SURVIVAL SYSTEM
+## 7. PERLENGKAPAN & BARANG
 
-DARK TRACE tidak perlu menjadi survival simulator yang kompleks. Fokus pada tiga kebutuhan utama.
+### 7.1 Barang
 
-- **Health**: berkurang saat tertangkap (Bagian 5.3). Dipulihkan dengan item Medical.
-- **Stamina**: dipakai untuk sprint dan tindakan fisik tertentu.
-- **Battery**: dipakai untuk senter dan perangkat elektronik tertentu.
-
-Tidak ada sistem lapar dan haus pada versi pertama. Sistem itu membuat pemain terlalu sibuk mengelola indikator daripada menikmati stealth.
-
----
-
-## 9. ENEMY DESIGN
-
-Musuh adalah manusia, dengan beberapa tipe penjaga yang perilakunya berbeda.
-
-| No | Tipe | Kelas | Ciri |
+| Kategori | Fungsi | Contoh | Dari mana |
 |---|---|---|---|
-| 01 | Security Guard | Basic | Penglihatan standar, patroli sederhana, mudah dialihkan suara |
-| 02 | Patrol Officer | Advanced | Rute patroli lebih kompleks, memeriksa area gelap, lebih peka suara |
-| 03 | Investigator | Special | Memeriksa barang yang berpindah, mengenali umpan berulang, mencari lebih sistematis |
-| 04 | Elite Guard | High Threat | Penglihatan dan pendengaran lebih baik, sulit dialihkan, bisa memanggil bantuan |
+| Kontrak | Tujuan kontrak | Flashdisk, dokumen, perhiasan, uang tunai | Lokasi |
+| Pengalih | Mengalihkan NPC | Botol, koin, petasan kecil (Phase 4) | Dibawa atau lokasi |
+| Alat | Membuka akses | Lockpick, pemotong kabel, penyadap, kamera | Dibawa |
+| Medis | Memulihkan health | Perban | Dibawa atau lokasi |
+| Energi | Senter | Baterai | Dibawa atau lokasi |
+| Barang lokasi | Kunci, kode, HP penghuni | Kunci pintu utama, kartu akses | Lokasi |
 
-Semua tipe musuh tetap punya kelemahan dan pola yang bisa dipelajari.
+Kategori Survival (makanan, minuman) dari v1.1 dihapus. Tidak ada lapar dan haus.
 
-### 9.1 Enemy AI Behavior
+### 7.2 Membawa barang [USULAN]
 
-| Parameter | Fungsi |
-|---|---|
-| Vision Range | Jarak penglihatan |
-| Vision Angle | Sudut penglihatan |
-| Hearing Range | Jangkauan pendengaran |
-| Patrol Speed | Kecepatan patroli |
-| Investigation Time | Durasi investigasi |
-| Search Duration | Durasi pencarian |
+- **Perlengkapan dipilih sebelum masuk** (di briefing): misalnya lockpick, 2 botol, 1 perban. Ada batas bawaan supaya pemain harus memilih. Di MVP perlengkapannya tetap.
+- **Quick slot dengan batas per jenis** (bukan tas 6 slot): botol 2, baterai 2, perban 2. Barang kontrak dan barang lokasi memakai slot sendiri. Tas berslot baru dibuat kalau jenis barang sudah banyak (Phase 5).
+- **Uang tunai** yang ditemukan langsung masuk ke bayaran (Bagian 11), tidak memakai slot.
 
-Untuk menghemat performa mobile, musuh yang jauh dari pemain diperbarui lebih jarang daripada musuh di area aktif.
+### 7.3 Menggeledah [USULAN, Phase 3]
+
+- Laci, lemari dapur, meja kerja, dan kardus bisa digeledah: AKSI **GELEDAH**, tahan 1,5 detik, suara kecil 1 C per detik. Menggeledah dekat NPC berisiko.
+- Barang yang sudah digeledah meninggalkan tanda (laci terbuka) yang bisa dilihat NPC (5.1 C).
+- Isi lokasi memakai tabel tetap dengan sedikit acak, bukan kelangkaan Common sampai Special. Barang penting dijamin ada: tujuan kontrak selalu ada di salah satu titik kandidatnya, dan selalu ada minimal 1 baterai di lokasi. Pemain harus selalu punya cara masuk akal untuk menyelesaikan kontrak.
 
 ---
 
-## 10. MISSION DESIGN
+## 8. KONDISI OPERATOR
 
-Setiap misi memiliki satu objektif utama dan beberapa objektif sampingan.
+- **Health**: berkurang saat tertangkap (5.3). Dipulihkan dengan perban: tahan 2 detik sambil diam, +35 (satu tangkapan) [USULAN].
+- **Stamina**: hanya untuk sprint (4.2).
+- **Baterai senter** [USULAN]: senter menyala penuh selama 4 menit. Di bawah 25% cahaya meredup dan sesekali berkedip. Saat habis, senter tidak mati total, tapi menyala sangat redup (jangkauan 40%), jadi pemain tidak pernah terjebak. Satu baterai mengisi penuh. Indikatornya ada di tombol SENTER (Bagian 13).
 
-### 10.0 Layout Level [DIKUNCI]
+---
 
-**Hybrid.** Layout utama (dinding, ruangan, rute patroli, tempat sembunyi) dirancang manual. Yang divariasikan setiap kali bermain:
-- Posisi loot.
-- Lokasi item misi (misalnya kunci berada di 1 dari 3 titik kandidat).
+## 9. NPC
+
+Semua NPC memakai sistem persepsi yang sama (cahaya, suara, meter deteksi, Bagian 5). Yang berbeda adalah reaksi dan rutinitasnya.
+
+| Tipe | Peran | Persepsi | Saat melihat pemain | Phase |
+|---|---|---|---|---|
+| **Penghuni** (sipil) | Pemilik rumah, keluarga, tamu | Standar, tanpa senter kecuali listrik mati | Berteriak, lari, melapor atau menelepon (5.7) | 3 |
+| **Staf** (sipil) | Pembantu, sopir | Standar, hafal keadaan rumah (lebih cepat menyadari tanda, 5.1 C) | Sama dengan penghuni | 3 |
+| **Satpam** | Penjaga lokasi | Seperti penjaga Phase 2, membawa senter dan radio | Mengejar, menangkap, lapor lewat radio | 3 (sudah ada) |
+| **Target** | Orang yang dituju kontrak | Standar, kadang dikawal | Lari ke pengawal atau ruang aman | 4 |
+| **Polisi** | Datang setelah dipanggil | Senter lebih kuat, laju meter ×1,3, mencari sistematis | Mengejar, menangkap (−50) | 3 |
+| **Pengawal** | Melindungi target | Seperti satpam, lebih peka suara, sulit dialihkan | Mengejar | 5 |
+| **Anjing** | Penjaga halaman | Penciuman, tidak terpengaruh gelap | Menggonggong (suara besar) | 5 |
+| **CCTV** | Kamera | Kerucut pandang tetap atau berputar, dipantau dari ruang satpam | Satpam datang | 5 |
+
+### 9.1 Rutinitas
+
+- Tiap NPC sipil punya jadwal berulang: titik, aktivitas, durasi. Misalnya menonton TV 60 detik, ke dapur, ke kamar mandi, tidur. Rutinitas adalah informasi yang dibaca pemain.
+- Aktivitas mengubah persepsi: NPC yang menonton TV menghadap TV, NPC yang tidur hanya bangun karena suara keras atau disorot senter.
+- Rutinitas berubah saat eskalasi naik (5.6).
+
+### 9.2 Parameter dan performa
+
+Parameter per tipe: jarak pandang, sudut pandang, jarak dengar, kecepatan, durasi investigasi dan pencarian, reaksi (mengejar atau lari).
+
+Target per lokasi: paling banyak 6–8 NPC aktif. NPC yang jauh dari pemain diperbarui lebih jarang. NPC sipil mungkin memakai rig yang lebih ringan dari pemain dan satpam (Bagian 15.4).
+
+---
+
+## 10. KONTRAK & LOKASI
+
+### 10.0 Lokasi dirancang tangan, kondisi berubah [DIKUNCI]
+
+Layout (dinding, ruangan, pintu, jalan masuk dan keluar, tempat sembunyi) dirancang manual. Yang berubah setiap kontrak:
+- Kondisi: siang atau malam, listrik nyala atau mati (3.6).
+- Letak barang kontrak (1 dari beberapa titik kandidat) dan isi laci.
+- Jumlah dan jadwal penghuni, varian rute satpam.
 - Pintu terkunci atau terbuka.
-- Varian rute patroli.
 
-### 10.1 Jenis Lingkungan
+Satu lokasi dipakai untuk beberapa kontrak dengan tujuan dan kondisi berbeda.
 
-- **A. Abandoned Apartment**: banyak ruangan kecil, furnitur sebagai tempat sembunyi, koridor sempit, banyak barang untuk dijarah.
-- **B. Research Facility**: sistem kartu akses, ruang keamanan, kamera pengawas, panel listrik.
-- **C. Abandoned Shopping Mall**: area luas, banyak jalur alternatif, penjaga berpatroli di area terbuka, toko sebagai tempat loot.
-- **D. Underground Bunker**: lorong sempit, pintu otomatis, area gelap, sistem ventilasi.
-- **E. Industrial Warehouse**: banyak tumpukan barang, mesin berisik, area terbuka, banyak objek untuk distraksi.
+### 10.1 Jenis kontrak
 
-Catatan: karena kamera datar 2D, "jalur vertikal" di Warehouse diterjemahkan menjadi catwalk/tangga sebagai area terpisah, bukan ketinggian visual.
+| Kontrak | Tujuan | Mekanik yang dibutuhkan | Phase |
+|---|---|---|---|
+| **Curi** | Ambil barang atau uang, lalu keluar | Menggeledah, brankas (kode, kunci, atau lockpick), barang kontrak | 3 |
+| **Pasang penyadap** | Pasang alat di titik tertentu tanpa ketahuan | Interaksi lama di titik, tanpa jejak | 4 |
+| **Ambil informasi** | Foto dokumen, salin data laptop, dengar percakapan | Kamera, laptop dengan kode | 4 |
+| **Eliminasi** | Habisi target tanpa ketahuan | Target dengan jadwal, serangan senyap, tubuh, cara tidak langsung (racun, kecelakaan) | 4–5 |
 
-### 10.2 Contoh Campaign Pertama
+Tiap kontrak punya 1 tujuan utama dan 0–2 **tujuan tambahan** (bonus): "jangan sampai polisi dipanggil", "tanpa korban", "ambil juga uang di brankas".
 
-| Misi | Lokasi | Objektif utama |
-|---|---|---|
-| 01 | Apartment | Mencari kunci keluar |
-| 02 | Warehouse | Mengambil persediaan |
-| 03 | Office | Mencuri dokumen |
-| 04 | Underground | Memulihkan listrik |
-| 05 | Research Lab | Mengambil data |
-| 06 | Shopping Mall | Menemukan jalur evakuasi |
-| 07 | Safehouse | Menyelamatkan penyintas |
-| 08 | Security Complex | Menonaktifkan sistem keamanan |
-| 09 | Industrial Zone | Mengambil kendaraan |
-| 10 | Main Facility | Melarikan diri dari kompleks |
+### 10.2 Lokasi
 
-Setiap misi memperkenalkan atau mengembangkan satu mekanik baru.
+| Lokasi | Ukuran | Ciri | Phase |
+|---|---|---|---|
+| **Apartemen** (sudah ada) | Kecil, 10 ruangan | Satu satpam, satu penghuni, koridor sempit | 3 |
+| **Rumah pejabat** | Sedang | Halaman, garasi, ruang kerja dengan brankas, pembantu, satpam, beberapa jalan masuk | 4 |
+| **Kantor** | Sedang | Kartu akses, ruang server, CCTV, siang dengan karyawan | 5 |
+| **Klub malam** | Besar | Keramaian di area publik, musik keras menutupi suara, ruang VIP | 5 |
+| **Gudang pelabuhan** | Besar, luar ruangan | Kontainer, anjing, lampu sorot | 5 |
 
-### 10.3 Mission Objectives
+Lokasi luar ruangan butuh aset baru (aspal, rumput, pagar, mobil) dan aturan cahaya luar (lampu jalan, cahaya bulan).
 
-Variasi objektif: Find & Retrieve, Activate System, Rescue Survivor, Collect Documents, Unlock Exit, Disable Security, Escape Area.
+### 10.3 Briefing dan intel
 
-Jangan selalu memakai pola "cari kunci lalu keluar".
+- Layar briefing: klien, tujuan, tujuan tambahan, bayaran dasar, kondisi lokasi, perlengkapan.
+- **Intel** dari klien, makin banyak untuk kontrak yang dibayar lebih murah: denah lokasi (layout terbuka di peta sebagai Explored), jumlah satpam, perkiraan letak barang. Intel mengurangi waktu menjelajah, tapi pemain tetap harus membaca situasi.
+- Pemain memilih titik masuk dari titik yang tersedia.
+
+### 10.4 Jalan masuk dan keluar
+
+- Tiap lokasi punya minimal 2 titik masuk dan 2 titik keluar: pintu utama, pintu servis atau belakang, jendela, atap.
+- Titik yang aman bisa menjadi berbahaya: saat polisi di lokasi, pintu utama dijaga, jadi pemain harus memakai jalan lain.
+- Keluar sebelum tujuan selesai = kontrak dibatalkan, tanpa bayaran (Bagian 11).
+
+### 10.5 Kontrak pertama: "Bukti di Lantai Tiga" (vertical slice, Phase 3) [USULAN]
+
+- **Lokasi:** apartemen yang sudah ada.
+- **Klien:** jurnalis yang ingin membongkar seorang pejabat.
+- **Tujuan utama:** curi flashdisk berisi bukti dari apartemen milik orang kepercayaan pejabat itu. Flashdisk ada di 1 dari 3 titik (laci meja kerja, kotak di gudang, tas di kamar tidur), memakai sistem titik acak kunci 2C.
+- **Tujuan tambahan:** ambil amplop uang (bonus), dan selesaikan tanpa polisi dipanggil.
+- **NPC:** 1 satpam (penjaga Phase 2) dan 1 penghuni dengan rutinitas: ruang tamu (TV), dapur, kamar tidur. Penghuni punya HP yang ditaruh di meja saat menonton TV. Telepon rumah ada di ruang tamu, kotak telepon di laundry.
+- **Kondisi:** malam listrik nyala (ruang tamu, dapur, koridor berlampu), atau malam listrik mati. Sekring di laundry.
+- **Masuk:** pintu servis di ujung selatan koridor (titik awal sekarang).
+- **Keluar:** pintu servis, atau pintu utama di utara. Pintu utama terkunci; kuncinya ada di laci penghuni, atau dibuka dengan lockpick (tahan 4 detik, berbunyi). Ini mengganti objektif kunci dan pintu 2C.
+- **Lemari, ranjang, dan botol** tetap.
 
 ---
 
-## 11. MISSION RATING & REWARD
+## 11. HASIL KONTRAK & BAYARAN [USULAN]
 
 Contoh layar hasil:
 
-> **MISSION COMPLETE — A (Clean Escape)**
-> Apartment — Mission 01
-> Waktu: 04:32 · Deteksi: 1 kali · Loot: 8/10 · Health: 85%
-> +250 XP · +120 Supply
+> **KONTRAK SELESAI — A**
+> Bukti di Lantai Tiga · Apartemen, malam
+> Waktu 06:12 · Eskalasi tertinggi: Curiga · Tertangkap 0× · Dilumpuhkan 1 · Tewas 0
+> Bayaran Rp 12.000.000 · Bonus amplop +Rp 3.000.000 · Potongan −Rp 600.000
+> **Diterima Rp 14.400.000**
 
-Rating:
-- **S**: Tidak terdeteksi, objektif tambahan selesai.
-- **A**: Hampir tidak terdeteksi.
-- **B**: Beberapa kali terdeteksi.
-- **C**: Banyak kesalahan, tetapi berhasil keluar.
-- **Failed**: Tidak menyelesaikan misi (keluar dari misi).
+**Rating:**
+- **S**: eskalasi tidak pernah melewati Curiga, tidak ada korban, tidak tertangkap, semua tujuan tambahan selesai.
+- **A**: eskalasi tidak melewati Waspada, tidak ada yang tewas selain target.
+- **B**: polisi dipanggil, atau satu korban tewas selain target.
+- **C**: selebihnya, tetapi tujuan utama selesai dan pemain keluar.
+- **Dibatalkan**: pemain keluar sebelum tujuan utama selesai. Tidak ada bayaran.
 
-Tertangkap dan kembali ke checkpoint menurunkan rating. Rating tidak hanya mengutamakan kecepatan. Pemain yang bermain pelan dan hati-hati juga bisa mendapat nilai tinggi.
+**Bayaran:** bayaran dasar × faktor rating (S 1,25 · A 1,0 · B 0,8 · C 0,6), ditambah bonus tujuan tambahan dan uang tunai yang ditemukan, dikurangi potongan:
+- tiap NPC dilumpuhkan selain target −5%
+- tiap NPC tewas selain target −30%
+- tiap kali tertangkap −5%
+
+Rating tidak mengutamakan kecepatan. Pemain yang pelan dan bersih mendapat nilai tertinggi.
 
 ---
 
-## 12. CHARACTER & PROGRESSION SYSTEM
+## 12. OPERATOR & PROGRESSION [USULAN, Phase 5]
 
-| Karakter | Spesialisasi | Ciri |
-|---|---|---|
-| The Survivor | Karakter awal | Stamina dan inventory standar, tanpa kemampuan khusus |
-| The Scout | Eksplorasi | Lebih senyap, jarak deteksi musuh lebih pendek, membawa item lebih sedikit |
-| The Technician | Perangkat | Membuka panel lebih cepat, memulihkan perangkat, hemat baterai |
-| The Medic | Survival | Medkit lebih efektif, kapasitas obat tambahan, pemulihan lebih efisien |
-
-Karakter dibuka dengan progression reward. Perbedaan karakter harus terasa sebagai gaya bermain, bukan syarat untuk menang.
+- **Uang** dipakai membeli dan meningkatkan perlengkapan: lockpick lebih cepat, sepatu lebih senyap, senter dengan baterai lebih awet, penyadap, kamera, racun, seragam penyamaran.
+- **Reputasi** naik dari rating. Reputasi membuka klien dan kontrak yang lebih sulit dan lebih mahal.
+- **Daftar kontrak:** beberapa kontrak tersedia sekaligus dengan kondisi berbeda. Kontrak yang gagal atau dibatalkan bisa diambil lagi.
+- **Spesialisasi operator** (setelah ada beberapa kontrak): misalnya lebih senyap, lebih cepat membuka kunci, atau lebih kuat melumpuhkan. Perbedaannya harus terasa sebagai gaya bermain, bukan syarat untuk menang.
+- Save: localStorage (uang, reputasi, perlengkapan, kontrak selesai).
 
 ---
 
@@ -586,50 +695,46 @@ Karakter dibuka dengan progression reward. Perbedaan karakter harus terasa sebag
 | Komponen | Posisi |
 |---|---|
 | Health dan stamina | Kiri atas |
-| Objektif misi | Tengah atas |
-| Battery dan status senter | Kanan atas |
+| Objektif kontrak | Tengah atas |
+| **Tingkat eskalasi** (baru) | Tengah atas, di bawah objektif: ikon dan nama tingkat, warna makin merah, hitungan mundur polisi |
+| **Baterai senter** (baru) | Busur di sekeliling tombol SENTER (kanan atas sudah dipakai tombol fullscreen) |
 | Fixed joystick | Kiri bawah |
 | Area "melihat sekitar" | Separuh kanan layar, di luar tombol |
-| Indikator arah ancaman | Panah merah di samping karakter, menunjuk ke penjaga yang sedang melihat pemain |
-| Action buttons | Kanan bawah |
-| Inventory quick slots | Sisi kanan |
-| Interaction prompt | Dekat karakter |
+| Indikator arah ancaman | Panah merah di samping karakter, menunjuk ke NPC yang sedang melihat pemain |
+| Action buttons | Kanan bawah: AKSI, JONGKOK, SENTER, LEMPAR, dan HABISI kontekstual |
+| Quick slot | Sisi kanan |
+| Ikon di atas NPC | "?" kuning, "!" merah, "?" abu-abu (5.5), ditambah ikon telepon dengan bar progres saat menelepon |
 
-Action buttons utama: Interact (kontekstual), Crouch, Flashlight, Throw. Sprint memakai joystick (Bagian 4.3). Inventory memakai quick slot.
-
-Ukuran acuan pada layar 1280×720 (dari review mockup v3, HUD 1,25× lebih besar dari v2):
+Tombol diskalakan dari sudut layar masing-masing, sehingga posisinya tetap menempel di tepi pada rasio layar apa pun. Ukuran acuan pada layar 1280×720 tetap dari mockup v3:
 
 | Elemen | Ukuran |
 |---|---|
 | Tombol Interact (utama) | diameter ±145 px |
-| Tombol lain (Crouch, Flashlight, Throw) | diameter ±95 px |
+| Tombol lain (Crouch, Flashlight, Throw, Habisi) | diameter ±95 px |
 | Joystick | diameter ±195 px |
 | Quick slot | ±65 × 65 px |
 | Teks HUD | 14–19 px |
 
-Phase 2 memakai tata letak mockup v3 tanpa perubahan posisi. Tambahannya (ikon penjaga, ikon di tepi layar, busur sprint di joystick, bidikan LEMPAR, sorotan lemari dan tombol SEMBUNYI) ada di `docs/mockups/mockup_v4_sheet.png`.
-
-Tombol diskalakan dari sudut layar masing-masing, sehingga posisinya tetap menempel di tepi pada rasio layar apa pun.
-
-Tombol aksi kontekstual: dekat pintu, Interact menjadi **Open Door**. Dekat lemari, tombol yang sama menjadi **Hide**. Ini mengurangi jumlah tombol dan membuat UI lebih bersih.
+Tambahan HUD Phase 3 (eskalasi, baterai, HABISI, ikon telepon) dibuat sebagai mockup v5 sebelum diimplementasikan. Layar briefing dan layar hasil juga dibuat sebagai mockup dulu.
 
 ---
 
 ## 14. AUDIO DESIGN
 
-Audio adalah sumber informasi gameplay, bukan hanya dekorasi.
+Audio adalah sumber informasi gameplay, bukan hanya dekorasi. Semua informasi audio juga punya tanda visual (jejak kaki, lingkaran suara, ikon, teks), sehingga game tetap bisa dimainkan tanpa suara.
 
 | Audio | Informasi |
 |---|---|
-| Footsteps | Posisi dan aktivitas karakter |
-| Guard footsteps | Pergerakan penjaga |
-| Door sound | Aktivitas pintu |
-| Radio chatter | Aktivitas penjaga |
-| Alarm | Bahaya meningkat |
-| Electrical hum | Sumber listrik |
-| Ambient sound | Suasana lokasi |
+| Langkah pemain dan NPC | Posisi dan aktivitas |
+| Pintu, saklar, laci | Aktivitas di lokasi |
+| Radio satpam | Satpam melapor, eskalasi naik |
+| Teriakan dan ucapan singkat NPC ("Siapa di situ?") | Status NPC, juga tampil sebagai teks di atas kepala |
+| Nada telepon dan percakapan | Seseorang sedang menelepon polisi |
+| Sirene mendekat | Hitungan mundur polisi |
+| TV, kulkas, dengung listrik | Suasana, dan suara yang bisa menutupi langkah |
+| Musik latar | Berubah intensitas mengikuti tingkat eskalasi |
 
-Audio spatial (stereo panning dan volume berdasarkan jarak) membantu pemain memperkirakan arah suara. Contoh: pemain mendengar langkah kaki dari kiri meskipun musuh belum terlihat.
+Audio spatial (stereo panning dan volume berdasarkan jarak) membantu memperkirakan arah suara. Audio dasar dikerjakan terpisah dari fase lain dan bisa disisipkan kapan saja (Bagian 16).
 
 ---
 
@@ -666,7 +771,9 @@ Alasan 2D: kamera top-down datar (Bagian 3.1) tidak membutuhkan 3D. Data yang sa
 
 ### 15.3 Sistem yang perlu dibuat
 
-Player Controller · Camera Follow · Field of View / Visibility · Fog of War · Enemy AI · Sound Detection · Interaction System · Inventory System · Loot Spawner · Mission Manager · Checkpoint · Extraction System · Save & Progression.
+Sudah ada (Phase 1–2): Player Controller · Camera Follow · Visibility · Fog of War · Enemy AI · Sound Detection · Interaction · Checkpoint · Throw.
+
+Baru di v2.0: sumber cahaya lokasi (lampu ruangan, saklar, sekring) di pipeline cahaya dan deteksi · tingkat eskalasi lokasi · NPC dengan rutinitas dan reaksi per tipe · saksi, laporan, telepon · polisi · serangan senyap dan tubuh · deteksi lingkungan · menggeledah · data kontrak (tujuan, kondisi, titik masuk dan keluar) · briefing dan hasil · save progression.
 
 ### 15.4 Target performa
 
@@ -674,6 +781,9 @@ Player Controller · Camera Follow · Field of View / Visibility · Fog of War �
 - Visibility polygon dihitung ulang hanya saat pemain atau musuh bergerak.
 - Musuh yang jauh diperbarui lebih jarang.
 - Pooling untuk objek yang sering dibuat dan dihancurkan.
+- **Banyak NPC (v2.0):** satu rig berisi ±25 gambar dan 5 pengecekan garis pandang per frame. Dengan 6–8 NPC, beban ini harus diukur di HP sejak Phase 3A. Opsi: rig ringan untuk NPC sipil, pengecekan visibilitas dibagi ke beberapa frame, NPC jauh diperbarui lebih jarang.
+- **Lampu ruangan** dihitung sekali (statis) dan hanya digambar ulang saat lampu berubah.
+- Jangan memanggil `Text.setColor` atau `setText` dengan nilai yang sama setiap frame. Phaser mengunggah ulang tekstur teks setiap kali (lihat `src/text.ts`).
 
 ### 15.5 Strategi aset visual [USULAN]
 
@@ -762,46 +872,53 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
     - Uji otomatis jadi 53 pemeriksaan (ditambah: lemari bergoyang lalu diam, vignette, sembunyi di kolong ranjang).
 - Ditunda: environmental detection, penjaga yang mengenali umpan berulang, tipe musuh lain, kaleng/radio sebagai barang lempar.
 
-**Phase 3 — Survival System**
-- Health, stamina, battery.
-- Looting dan inventory.
-- Medical items.
+**Arah baru (v2.0).** Phase 1–2 menghasilkan inti stealth (cahaya, suara, penjaga, sembunyi, botol). Mulai Phase 3 game diarahkan ke kontrak. Rencana Phase 3 lama (survival: baterai, looting, item medis) dilebur ke fase di bawah.
 
-**Phase 4 — Mission System**
-- Mission selection dan objectives.
-- Locked doors.
-- Extraction.
-- Mission rating.
+**Phase 3 — Kontrak pertama (vertical slice)**, di apartemen yang sudah ada (10.5). Tiap sub-fase satu PR, dengan mockup lebih dulu untuk perubahan visual.
+- **3A: Lampu dan listrik.** Lampu ruangan sebagai sumber cahaya (fog dan deteksi), saklar, sekring, kondisi malam listrik nyala/mati. Pengukuran performa di HP.
+- **3B: Penghuni, eskalasi, polisi.** NPC sipil dengan rutinitas, teriak dan lapor, telepon dan kotak telepon, tingkat eskalasi di HUD, polisi datang dan berpatroli. Deteksi lingkungan dasar (lampu, pintu).
+- **3C: Serangan senyap dan tubuh.** Lumpuhkan dan habisi, gagal kalau ketahuan, seret, sembunyikan di lemari dan kolong ranjang, tubuh ditemukan.
+- **3D: Kontrak.** Briefing, flashdisk dan amplop, menggeledah, baterai, perban, lockpick pintu utama, dua titik keluar, layar hasil dengan rating dan bayaran.
+- **Sisipan: audio dasar** (langkah, pintu, botol, telepon, sirene). Bisa dikerjakan di sela fase mana pun.
+- Setelah 3D: playtest penuh di HP. Kalau kontrak pertama belum menyenangkan, perbaiki dulu sebelum menambah konten.
 
-**Phase 5 — Content Production**
-- Variasi lokasi, musuh, karakter.
-- Progression dan campaign.
+**Phase 4 — Lokasi kedua dan siang hari**
+- Rumah pejabat (10.2): halaman, garasi, brankas, beberapa jalan masuk.
+- Siang hari: zona publik dan terlarang, jadwal NPC yang lebih padat.
+- Kontrak pasang penyadap dan ambil informasi. Target dengan jadwal untuk kontrak eliminasi.
+- Pengalih lingkungan tambahan (6.2).
+
+**Phase 5 — Progression dan konten**
+- Uang, perlengkapan, reputasi, daftar kontrak (Bagian 12).
+- Penyamaran (Bagian 18, keputusan 7).
+- Lokasi dan NPC baru (pengawal, anjing, CCTV).
 
 **Phase 6 — Polish & Release**
-- Animasi, audio, UI final.
+- Animasi, audio lengkap, UI final.
 - Performance optimization.
 - Bungkus dengan Capacitor, uji di perangkat Android.
 
 ---
 
-## 17. MVP — VERSI PERTAMA
+## 17. MVP — KONTRAK PERTAMA
+
+MVP adalah Phase 3: satu kontrak lengkap yang menunjukkan semua pilar.
 
 Konten:
-- 1 karakter.
-- 1 lokasi: Abandoned Apartment.
-- 1 tipe musuh: Security Guard.
-- 1 jenis misi: Find Key & Escape (kunci di 1 dari 3 titik).
-- Sistem senter + radius dekat.
-- Fog of war 3 zona.
-- Deteksi visual dan deteksi suara.
-- 1 item distraksi: Botol.
-- Looting sederhana.
-- Health + aturan tertangkap + checkpoint.
-- 1 titik ekstraksi.
+- 1 operator.
+- 1 lokasi: apartemen.
+- 1 kontrak: "Bukti di Lantai Tiga" (curi flashdisk), 2 kondisi (malam listrik nyala, malam listrik mati).
+- NPC: 1 satpam, 1 penghuni, polisi.
+- Cahaya: senter, lampu ruangan, saklar, sekring.
+- Deteksi visual, suara, dan lingkungan. Eskalasi sampai polisi.
+- Bersembunyi (lemari, ranjang, balik barang), botol, serangan senyap, tubuh.
+- Menggeledah, baterai, perban, lockpick.
+- Health, aturan tertangkap, checkpoint.
+- 2 titik keluar. Layar hasil dengan rating dan bayaran.
 
-Skenario: pemain memasuki apartemen yang dijaga satu orang. Kunci pintu keluar ada di salah satu ruangan. Pemain menjelajahi apartemen, mencari kunci, menghindari penjaga, memakai botol untuk mengalihkan perhatian, lalu keluar lewat pintu utama.
+Skenario: operator masuk lewat pintu servis apartemen pada malam hari. Penghuni sedang menonton TV di ruang tamu yang terang, dan satpam berpatroli. Flashdisk ada di salah satu dari tiga tempat. Operator memilih: menunggu penghuni pergi tidur, mematikan sekring, atau melumpuhkan penghuni sebelum sempat menelepon. Setelah flashdisk didapat, ia keluar lewat pintu servis, atau lewat pintu utama dengan kunci atau lockpick.
 
-Jika versi ini sudah menyenangkan, barulah diperluas.
+Jika kontrak ini sudah menyenangkan, barulah diperluas.
 
 ---
 
@@ -809,25 +926,39 @@ Jika versi ini sudah menyenangkan, barulah diperluas.
 
 | No | Pertanyaan | Keputusan | Alasan |
 |---|---|---|---|
-| 1 | Apakah pemain boleh melawan musuh? | **Tidak ada combat** di MVP. Alat non-lethal langka (stun/perangkap) dipertimbangkan setelah MVP, sebagai consumable yang menimbulkan suara | Sesuai visi: "melewati penjaga", bukan "mengalahkan penjaga" |
-| 2 | Konsekuensi saat tertangkap? | **Health berkurang + kesempatan kabur. Health 0 → checkpoint terakhir.** Misi pelarian setelah ditangkap disimpan untuk campaign | Sistem Health tetap berguna, dan misi 12 menit tidak diulang dari awal |
-| 3 | Bentuk layout? | **Hybrid** (Bagian 10.0) | Stealth butuh garis pandang dan patroli yang dirancang manual |
+| 1 | Apakah pemain boleh melawan musuh? | **Serangan senyap dari belakang: melumpuhkan dan membunuh.** Tidak ada adu tembak. Membunuh selain target memotong bayaran besar (v2.0, mengganti "tidak ada combat") | Kontrak eliminasi membutuhkannya. Syarat "dari belakang, tanpa disadari" menjaga stealth sebagai inti |
+| 2 | Konsekuensi saat tertangkap? | **Health berkurang + kesempatan kabur. Health 0 → checkpoint terakhir.** Polisi tidak menggagalkan kontrak, hanya membuat tujuan dan jalan keluar jauh lebih sulit | Kontrak 6–15 menit tidak diulang dari awal, dan situasi buruk tetap bisa dimainkan |
+| 3 | Bentuk layout? | **Lokasi dirancang tangan, dengan kondisi yang berubah** (Bagian 10.0) | Stealth butuh garis pandang dan rute yang dirancang manual |
 | 4 | Mode permainan? | **Single player saja** | Co-op memengaruhi hampir semua sistem dan melipatgandakan biaya |
 | 5 | Perilaku kamera? | **Fixed top-down 90°, tidak berputar, + look-ahead halus.** Zoom dinamis sebagai polish | Pemain bisa mengingat layout. Sesuai referensi Bullet Echo |
+| 6 | Struktur game? | **Kontrak dari klien** dengan loop: terima kontrak → masuk → tentukan pendekatan → menyusup → tujuan → perubahan situasi → keluar → hasil (v2.0) | Memberi alasan untuk masuk dan alasan untuk berhati-hati |
+| 7 | Penyamaran? | **Masuk, tapi nanti** (Phase 5), setelah siang hari berjalan | Sangat berguna untuk siang hari, tapi butuh aset dan aturan tambahan |
+| 8 | Kontrak pertama? | **Curi barang** di apartemen (10.5) | Memakai sistem yang sudah ada paling banyak, dan tidak butuh NPC target dengan jadwal |
 
-**Visi akhir:** DARK TRACE harus membuat pemain merasa selalu satu langkah dari bahaya. Bukan karena musuhnya kuat, melainkan karena setiap suara, cahaya, pintu, dan keputusan bisa mengubah situasi.
+**Visi akhir:** DARK TRACE harus membuat pemain merasa selalu satu langkah dari bahaya, karena setiap suara, cahaya, pintu, dan keputusan bisa mengubah situasi di lokasi itu.
 
-Kita ingin pemain berpikir: *"Bisakah saya melewati penjaga itu tanpa diketahui?"* Bukan: *"Bagaimana cara mengalahkan penjaga itu?"*
+Kita ingin pemain berpikir: *"Bagaimana saya menyelesaikan kontrak ini tanpa ada yang tahu saya pernah di sini?"* Bukan: *"Berapa orang yang harus saya singkirkan?"*
 
 ---
 
 ## 19. PERTANYAAN TERBUKA
 
-Sudah terjawab (v1.1):
+Sudah terjawab:
 - Teknologi: TypeScript + Phaser 4. ✔
 - Art direction: berwarna, muted/pudar. ✔
 - Trace system: ya (Bagian 3.5). ✔
-- Playtest: pengguna akan membuat repository GitHub. ✔
+- Arah game: stealth berbasis kontrak (v2.0). ✔
+- Serangan: melumpuhkan dan membunuh. ✔
+- Penyamaran: nanti. ✔
+- Polisi: tidak menggagalkan kontrak. ✔
+- Kontrak pertama: curi barang. ✔
+- Lokasi: dirancang tangan dengan kondisi berubah. ✔
 
 Masih terbuka:
-1. **Aset final**: cukup dengan kode, atau furnitur dan karakter diganti gambar AI pada Phase 5 (Bagian 15.5)?
+1. **Health 0 di kontrak:** tetap kembali ke checkpoint (keputusan 2), atau kontrak gagal dan bisa diulang? Checkpoint lebih ramah di HP, tapi terasa kurang cocok untuk operator bayaran.
+2. **Tombol serangan:** AKSI = LUMPUHKAN plus tombol kecil HABISI (5.8), atau satu tombol dengan pilihan lain? Perlu mockup.
+3. **Baterai:** setuju dengan aturan di Bagian 8 (meredup, tidak mati total)?
+4. **Nama dan cerita:** siapa operatornya, siapa yang memberi kontrak (perantara tetap atau klien berbeda-beda), dan kota fiksinya.
+5. **Mata uang dan angka bayaran:** Rupiah fiksi seperti contoh di Bagian 11, atau mata uang lain?
+6. **Jumlah NPC per lokasi:** 6–8 masih perlu dibuktikan di HP (Bagian 15.4).
+7. **Aset baru:** NPC sipil, polisi, telepon, sekring, saklar, flashdisk, tubuh tergeletak. Semuanya lewat alur aset AI yang sama (15.5).

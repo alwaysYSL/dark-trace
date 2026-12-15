@@ -1,6 +1,6 @@
 # DARK TRACE
 
-Game mobile top-down tactical stealth survival. Single player, landscape, TypeScript + Phaser 4.
+Game mobile top-down tactical stealth berbasis kontrak. Single player, landscape, TypeScript + Phaser 4.
 
 **Main di browser:** https://alwaysysl.github.io/dark-trace/ (diperbarui otomatis setiap ada push ke `main`).
 
@@ -18,7 +18,7 @@ Game mobile top-down tactical stealth survival. Single player, landscape, TypeSc
 | Path | Isi |
 |---|---|
 | `src/` | Kode game (Phaser 4). `level.ts` = layout apartemen, `visibility.ts` = raycast dan fog of war, `scenes/` = game dan HUD |
-| `docs/GDD_DARK_TRACE_v1.1.md` | Game Design Document |
+| `docs/GDD_DARK_TRACE_v2.0.md` | Game Design Document |
 | `docs/ASSET_PROMPTS_v1.md` | Prompt Nano Banana 3 untuk semua aset gambar |
 | `docs/ASSET_PROMPTS_RIG_v1.md` | Prompt untuk rig karakter: pose netral, layer decomposition, kaki, barang yang dipegang |
 | `docs/mockups/` | Mockup visual (v1, v2, v3) dan contact sheet aset |
