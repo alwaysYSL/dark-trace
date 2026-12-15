@@ -222,14 +222,14 @@ Perbandingan visual: `docs/playtest/28_light_audit.png` (sesudah) dan `28_light_
 | No | Area | Di layar | HUD | Penjaga melihat pemain di sini |
 |---|---|---|---|---|
 | 1 | Belum dijelajahi | Hitam (0%) | – | Menurut aturan baris lain |
-| 2 | Memori, tidak diterangi | ±40%, tint dingin kebiruan (sebelum audit 50%, tanpa tint) | – | – |
+| 2 | Memori, tidak diterangi | 50%, gelap netral (tint biru dicoba lalu dibatalkan setelah playtest) | – | – |
 | 3 | Radius dekat, senter mati | 86% | GELAP | Gelap: 96 u, jongkok 64 u |
 | 4 | Sorotan senter pemain di gelap | 100% dekat, ±65% di ujung, + cahaya hangat | SENTER MENYALA | 300 u. Cahayanya di dinding dan lantai dicurigai |
 | 5 | Ruangan terang, dalam garis pandang | 94% + cahaya hangat pucat | TERANG | 400 u |
 | 6 | Cahaya merembes dari pintu ruangan terang | 40 u ke ruangan sebelah, memudar dari pintu | TERANG di 20 u pertama | 400 u di 20 u pertama |
-| 7 | Ruangan terang + senter pemain | 94–100%, dengan garis tepi sorotan yang hangat | TERANG | 400 u. Cahaya senter di ruangan terang tidak dicurigai |
-| 8 | Memori ruangan yang terakhir terlihat terang | ±55% + cahaya hangat tipis. Diperbarui setiap kali ruangan itu terlihat lagi (terang atau gelap) | – | – |
-| 9 | Sorotan senter penjaga | Seperti baris 4, juga di area belum dijelajahi. Tidak masuk memori. Di ruangan terang: garis tepi sorotan + kerucut pandang (±0,9 rad, 400 u) yang samar | – | – |
+| 7 | Ruangan terang + senter pemain | 94–100%. Sorotan hampir tidak terlihat (garis tepi dicoba lalu dibatalkan) | TERANG | 400 u. Cahaya senter di ruangan terang tidak dicurigai |
+| 8 | Memori ruangan yang terakhir terlihat terang | ±62% + cahaya hangat tipis. Diperbarui setiap kali ruangan itu terlihat lagi (terang atau gelap) | – | – |
+| 9 | Sorotan senter penjaga | Seperti baris 4, juga di area belum dijelajahi. Tidak masuk memori. Di ruangan terang sorotannya hampir tidak terlihat | – | – |
 | 10 | Penjaga | Gelap: siluet biru gelap + halo. Di cahaya mana pun: penuh | – | – |
 | 11 | Bersembunyi (lemari, ranjang) | Vignette | TERSEMBUNYI | Tidak terlihat |
 
@@ -242,8 +242,8 @@ Indikator HUD ada di bawah bar stamina: ikon mata yang makin terbuka dari GELAP 
 **Masalah keterbacaan yang ditemukan dan solusinya:**
 - A. Memori ruangan terang sama dengan memori gelap → baris 8.
 - B. Pemain tidak tahu seberapa terlihat dirinya, dan batas terang di pintu tajam → indikator HUD dan cahaya merembes (baris 6). Bagian rembesan yang dihitung terang sama dengan bagian yang terlihat terang, supaya layar dan aturan tidak berbeda.
-- C. Sorotan senter hilang di ruangan terang → garis tepi sorotan dan kerucut pandang penjaga (baris 7 dan 9).
-- D. Memori belum dingin kebiruan seperti Bagian 3.4 → tint biru (baris 2). Desaturasi tidak dibuat karena butuh shader yang berat di HP.
+- C. Sorotan senter hilang di ruangan terang. Garis tepi sorotan dan kerucut pandang penjaga sudah dicoba, lalu **dibatalkan** setelah playtest (tidak disukai). Masih terbuka: cara lain membaca arah pandang penjaga di ruangan terang.
+- D. Tint biru dingin untuk memori sudah dicoba, lalu **dibatalkan** setelah playtest. Memori tetap gelap netral. Bagian 3.4 (tint kebiruan) tidak berlaku lagi.
 
 ## 4. CHARACTER MOVEMENT SYSTEM
 
@@ -818,6 +818,7 @@ Baru di v2.0: sumber cahaya lokasi (lampu ruangan, saklar, sekring) di pipeline 
 - **Banyak NPC (v2.0):** satu rig berisi ±25 gambar dan 5 pengecekan garis pandang per frame. Dengan 6–8 NPC, beban ini harus diukur di HP sejak Phase 3A. Opsi: rig ringan untuk NPC sipil, pengecekan visibilitas dibagi ke beberapa frame, NPC jauh diperbarui lebih jarang.
 - **Lampu ruangan** dihitung sekali (statis) dan hanya digambar ulang saat lampu berubah.
 - **Setelah audit 3A:** blur fog dan cahaya hangat dihitung sekali saat keduanya berubah, bukan setiap frame (filter pada objek yang tampil berjalan setiap frame). Cahaya penjaga tidak digambar ulang saat sorotannya tidak mungkin masuk area pandang pemain, dan perubahan yang hanya dari penjaga digambar ulang paling sering 30× per detik. Buffer jarak suara dipakai ulang (sebelumnya satu array 73 KB baru per langkah). Hasil headless: diam +33% FPS (10 → 13,3), frame p95 −45%; sambil memutar senter +12%.
+- **Setelah playtest audit:** cahaya dan fog dibangun ulang paling sering 30× per detik saat pemain bergerak (menyalakan senter atau lampu tetap langsung). Resolusi render turun otomatis bertahap (2× → 1,5× → 1,25× → 1×) kalau FPS di bawah 50 selama 3 detik, dan tingkat yang berhasil diingat di HP itu. `?res=2` memaksa satu tingkat dan mematikan penurunan otomatis. Label FPS menampilkan tingkatnya. Cek garis pandang tidak lagi membuat array baru setiap panggilan.
 - Jangan memanggil `Text.setColor` atau `setText` dengan nilai yang sama setiap frame. Phaser mengunggah ulang tekstur teks setiap kali (lihat `src/text.ts`).
 
 ### 15.5 Strategi aset visual [USULAN]

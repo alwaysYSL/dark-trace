@@ -57,9 +57,20 @@ export function conePolygon(segs: Seg[], ox: number, oy: number, face: number, h
   return pts;
 }
 
+/** No wall between a and b. Called many times per frame, so it allocates nothing. */
 export function hasLineOfSight(segs: Seg[], ax: number, ay: number, bx: number, by: number): boolean {
-  const d = Math.hypot(bx - ax, by - ay);
-  return castRay(nearbySegments(segs, ax, ay, d), ax, ay, Math.atan2(by - ay, bx - ax), d) >= d - 0.5;
+  const dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy);
+  if (d < 1e-6) return true;
+  const ux = dx / d, uy = dy / d, minX = Math.min(ax, bx), maxX = Math.max(ax, bx), minY = Math.min(ay, by), maxY = Math.max(ay, by);
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i], x1 = s[0], y1 = s[1], x2 = s[2], y2 = s[3];
+    if (Math.max(x1, x2) < minX || Math.min(x1, x2) > maxX || Math.max(y1, y2) < minY || Math.min(y1, y2) > maxY) continue;
+    const sx = x2 - x1, sy = y2 - y1, den = ux * sy - uy * sx;
+    if (Math.abs(den) < 1e-9) continue;
+    const t = ((x1 - ax) * sy - (y1 - ay) * sx) / den, u = ((x1 - ax) * uy - (y1 - ay) * ux) / den;
+    if (t > 0 && t < d - 0.5 && u >= 0 && u <= 1) return false;
+  }
+  return true;
 }
 
 export function pointInPolygon(pts: number[], x: number, y: number): boolean {

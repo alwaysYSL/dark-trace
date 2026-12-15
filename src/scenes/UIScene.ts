@@ -384,7 +384,7 @@ export class UIScene extends Phaser.Scene {
 
   update(_time: number, deltaMs: number) {
     const u = this.u, dt = Math.min(deltaMs / 1000, 0.05);
-    if (this.fpsT <= 0) { this.fps.setText(`${Math.round(this.game.loop.actualFps)} FPS`); this.fpsT = 0.5; }
+    if (this.fpsT <= 0) { this.fps.setText(`${Math.round(this.game.loop.actualFps)} FPS · ${(window as { __res?: () => number }).__res?.() ?? 1}x`); this.fpsT = 0.5; }
     this.fpsT -= dt;
     const active = this.joyPointer !== null;
     this.joyRing.clear()
