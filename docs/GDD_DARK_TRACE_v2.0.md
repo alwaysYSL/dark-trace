@@ -8,6 +8,7 @@
 > - Keputusan terkunci no. 1 dibuka dan diganti: pemain bisa **melumpuhkan dan membunuh** lewat serangan senyap, tanpa adu tembak (Bagian 18).
 > - Bagian 7–14 ditulis ulang: perlengkapan, kondisi operator, tipe NPC, kontrak dan lokasi, bayaran dan rating, progression, HUD, audio.
 > - Roadmap baru mulai Phase 3: satu kontrak pertama yang lengkap (*vertical slice*) di apartemen yang sudah ada (Bagian 16–17).
+> - Keputusan setelah review: health 0 = kontrak diulang dari awal (tanpa checkpoint), tombol AKSI hanya muncul dekat objek, baterai dihapus dari MVP, bayaran dalam dolar dan tampil di layar hasil, kontrak awal 5–8 menit.
 > - Sistem Phase 1–2 (kamera, cahaya, fog, gerak, deteksi, sembunyi, botol) tetap dipakai tanpa perubahan. Nomor bagiannya juga tetap, karena kode merujuk ke nomor itu.
 >
 > Penanda status: **[DIKUNCI]** = sudah diputuskan. **[USULAN]** = rekomendasi yang belum dikonfirmasi. Angka bertanda [USULAN] adalah nilai awal untuk prototipe dan akan disetel saat playtest.
@@ -43,7 +44,7 @@ Game ini mengadopsi beberapa prinsip desain Bullet Echo: kamera top-down, limite
 | Visual | Stylized 2D top-down, flat, berwarna pudar/muted untuk kesan tegang (terinspirasi Bullet Echo) **[DIKUNCI]** |
 | Struktur | Kontrak di lokasi yang dirancang tangan, dengan kondisi yang berubah (Bagian 10) **[DIKUNCI]** |
 | Tema | Kriminal modern, kota yang korup, suspense |
-| Target sesi | 6–15 menit per kontrak |
+| Target sesi | 5–8 menit per kontrak awal, sampai 15 menit untuk lokasi besar |
 | Kontrol | Fixed joystick + tombol aksi kontekstual (Bagian 4.3) |
 | Teknologi | TypeScript + Phaser 4 (web), dibungkus Capacitor untuk Android/iOS **[DIKUNCI]** |
 
@@ -133,7 +134,7 @@ Mekanisme senter:
 - Cahaya terhalang dinding.
 - Senter dapat dinyalakan dan dimatikan.
 - Senter membantu eksplorasi, tetapi membuat pemain lebih mudah terlihat penjaga.
-- Senter menghabiskan baterai.
+- Senter tidak memakai baterai di MVP (Bagian 8). Harga menyalakan senter adalah terlihat.
 
 Senter tidak boleh wajib. Pemain harus bisa menyelinap dalam gelap hanya dengan radius dekat dan pengetahuan tentang layout.
 
@@ -282,8 +283,8 @@ Orientasi landscape, dua jempol.
 | Melihat sekitar | **Geser di separuh kanan layar** (di luar tombol). Karakter menghadap ke arah geseran, jadi senter ikut berputar, dan kamera bergeser hingga ±2,2 C ke arah itu untuk mengintip. Lepas jari: arah hadap kembali mengikuti gerak dan kamera kembali ke karakter. Bisa dipakai sambil berjalan |
 | Sprint | Dorong joystick melewati ring luar. Tidak perlu tombol |
 | Crouch | Tombol toggle JONGKOK (keyboard: C). Mengunci kecepatan ke kecepatan jongkok, dan di samping barang rendah membuat pemain tersembunyi (Bagian 5.4) |
-| Interact | Tombol terbesar, kontekstual: AMBIL / SEMBUNYI / KELUAR / BUKA / GELEDAH / MATIKAN LAMPU / SERET / KABUR. Aksi panjang (lockpick, menggeledah, melumpuhkan) memakai *hold* |
-| Serangan senyap | Muncul di belakang NPC (Bagian 5.8): AKSI menjadi **LUMPUHKAN**, dan tombol kecil kedua **HABISI** muncul di sebelahnya. Keduanya *hold* [USULAN, perlu mockup] |
+| Interact | Tombol terbesar, kontekstual: AMBIL / SEMBUNYI / KELUAR / BUKA / GELEDAH / MATIKAN LAMPU / SERET / KABUR. Aksi panjang (lockpick, menggeledah, melumpuhkan) memakai *hold*. **Hanya muncul saat ada objek dalam jangkauan** (fade in 0,15 detik), di posisi yang selalu sama, lalu hilang lagi [DIKUNCI] |
+| Serangan senyap | Hanya muncul saat pemain di belakang NPC yang tidak sadar (Bagian 5.8): AKSI menjadi **LUMPUHKAN**, dan tombol kecil kedua **HABISI** muncul di sebelahnya. Keduanya *hold* [USULAN, perlu mockup] |
 | Throw | Tekan lalu seret dari tombol untuk membidik (garis lintasan tampil), lepas untuk melempar, seret kembali ke tombol untuk batal |
 | Flashlight | Tombol toggle kecil |
 | Inventory | Quick slot di sisi kanan, ketuk untuk memakai |
@@ -392,13 +393,13 @@ Perpindahan state [USULAN Phase 2]:
 
 - Pemain tidak bisa melawan secara terbuka. Serangan senyap (5.8) hanya bisa dilakukan dari belakang NPC yang tidak menyadari pemain (Bagian 18, keputusan 1).
 - Polisi menangkap lebih keras: health −50 [USULAN].
-- Checkpoint tidak mengembalikan tingkat eskalasi lokasi. Kembali ke checkpoint tidak boleh menjadi cara menghapus kesalahan [USULAN].
 - Nilai awal [USULAN Phase 2]: health 100. Tertangkap = jarak antar tepi badan ≤ 12 u saat Pursuit (penjaga menjangkau). Pemain terdorong 60 u menjauh, penjaga tertegun 0,8 detik, pemain kebal 1,5 detik.
 - Saat penjaga dalam state Pursuit menjangkau pemain, pemain **tertangkap**: health berkurang (nilai awal: 35), pemain terdorong lepas, lalu mendapat jeda singkat tanpa bisa tertangkap lagi (sekitar 1,5 detik) untuk kabur.
 - Penjaga tetap di state Pursuit. Jika pemain berhasil memutus garis pandang dan bersembunyi, penjaga masuk ke Search.
-- **Health 0** → pemain kembali ke **checkpoint terakhir**.
-- Checkpoint dibuat setiap kali objektif selesai, ditambah satu di awal misi.
-- Tertangkap dan kembali ke checkpoint mengurangi rating misi.
+- **Health 0** → **kontrak gagal dan diulang dari awal** (v2.0, menggantikan checkpoint). Tidak ada bayaran.
+- Saat mengulang, intel yang sudah dibuka (denah, Bagian 10.3) tetap tersimpan, jadi percobaan berikutnya lebih cepat. Kondisi acak (letak barang, jadwal) diacak ulang.
+- Tertangkap tanpa gagal mengurangi rating dan bayaran (Bagian 11).
+- Checkpoint Phase 1–2 (awal level, titik kunci 2C) dihapus di Phase 3D.
 
 ### 5.4 Bersembunyi [USULAN Phase 2]
 
@@ -537,7 +538,6 @@ Mekanik ini sebaiknya tidak selalu berhasil. Umpan yang sama untuk kedua kalinya
 | Pengalih | Mengalihkan NPC | Botol, koin, petasan kecil (Phase 4) | Dibawa atau lokasi |
 | Alat | Membuka akses | Lockpick, pemotong kabel, penyadap, kamera | Dibawa |
 | Medis | Memulihkan health | Perban | Dibawa atau lokasi |
-| Energi | Senter | Baterai | Dibawa atau lokasi |
 | Barang lokasi | Kunci, kode, HP penghuni | Kunci pintu utama, kartu akses | Lokasi |
 
 Kategori Survival (makanan, minuman) dari v1.1 dihapus. Tidak ada lapar dan haus.
@@ -545,14 +545,14 @@ Kategori Survival (makanan, minuman) dari v1.1 dihapus. Tidak ada lapar dan haus
 ### 7.2 Membawa barang [USULAN]
 
 - **Perlengkapan dipilih sebelum masuk** (di briefing): misalnya lockpick, 2 botol, 1 perban. Ada batas bawaan supaya pemain harus memilih. Di MVP perlengkapannya tetap.
-- **Quick slot dengan batas per jenis** (bukan tas 6 slot): botol 2, baterai 2, perban 2. Barang kontrak dan barang lokasi memakai slot sendiri. Tas berslot baru dibuat kalau jenis barang sudah banyak (Phase 5).
+- **Quick slot dengan batas per jenis** (bukan tas 6 slot): botol 2, perban 2. Barang kontrak dan barang lokasi memakai slot sendiri. Tas berslot baru dibuat kalau jenis barang sudah banyak (Phase 5).
 - **Uang tunai** yang ditemukan langsung masuk ke bayaran (Bagian 11), tidak memakai slot.
 
 ### 7.3 Menggeledah [USULAN, Phase 3]
 
 - Laci, lemari dapur, meja kerja, dan kardus bisa digeledah: AKSI **GELEDAH**, tahan 1,5 detik, suara kecil 1 C per detik. Menggeledah dekat NPC berisiko.
 - Barang yang sudah digeledah meninggalkan tanda (laci terbuka) yang bisa dilihat NPC (5.1 C).
-- Isi lokasi memakai tabel tetap dengan sedikit acak, bukan kelangkaan Common sampai Special. Barang penting dijamin ada: tujuan kontrak selalu ada di salah satu titik kandidatnya, dan selalu ada minimal 1 baterai di lokasi. Pemain harus selalu punya cara masuk akal untuk menyelesaikan kontrak.
+- Isi lokasi memakai tabel tetap dengan sedikit acak, bukan kelangkaan Common sampai Special. Barang penting dijamin ada: tujuan kontrak selalu ada di salah satu titik kandidatnya, dan selalu ada minimal 1 botol di lokasi. Pemain harus selalu punya cara masuk akal untuk menyelesaikan kontrak.
 
 ---
 
@@ -560,7 +560,7 @@ Kategori Survival (makanan, minuman) dari v1.1 dihapus. Tidak ada lapar dan haus
 
 - **Health**: berkurang saat tertangkap (5.3). Dipulihkan dengan perban: tahan 2 detik sambil diam, +35 (satu tangkapan) [USULAN].
 - **Stamina**: hanya untuk sprint (4.2).
-- **Baterai senter** [USULAN]: senter menyala penuh selama 4 menit. Di bawah 25% cahaya meredup dan sesekali berkedip. Saat habis, senter tidak mati total, tapi menyala sangat redup (jangkauan 40%), jadi pemain tidak pernah terjebak. Satu baterai mengisi penuh. Indikatornya ada di tombol SENTER (Bagian 13).
+- **Senter tanpa baterai** [DIKUNCI untuk MVP]: senter tetap inti (bisa melihat, tapi terlihat), tapi tidak habis. Alasannya: senter sudah punya harga, kontrak pendek sudah punya tekanan waktu dari eskalasi, dan dengan aturan diulang dari awal kehabisan baterai terasa tidak adil. Baterai bisa kembali nanti sebagai kondisi kontrak tertentu atau pembeda perlengkapan.
 
 ---
 
@@ -631,7 +631,8 @@ Lokasi luar ruangan butuh aset baru (aspal, rumput, pagar, mobil) dan aturan cah
 ### 10.3 Briefing dan intel
 
 - Layar briefing: klien, tujuan, tujuan tambahan, bayaran dasar, kondisi lokasi, perlengkapan.
-- **Intel** dari klien, makin banyak untuk kontrak yang dibayar lebih murah: denah lokasi (layout terbuka di peta sebagai Explored), jumlah satpam, perkiraan letak barang. Intel mengurangi waktu menjelajah, tapi pemain tetap harus membaca situasi.
+- **Intel**: sebagian diberikan klien, sebagian bisa dibeli dengan uang sebelum masuk (Phase 5): denah lokasi (layout terbuka di peta sebagai Explored), jadwal satpam, perkiraan letak barang. Intel mengurangi waktu menjelajah, tapi pemain tetap harus membaca situasi.
+- Intel yang sudah dibuka tetap tersimpan saat kontrak diulang (5.3).
 - Pemain memilih titik masuk dari titik yang tersedia.
 
 ### 10.4 Jalan masuk dan keluar
@@ -661,8 +662,8 @@ Contoh layar hasil:
 > **KONTRAK SELESAI — A**
 > Bukti di Lantai Tiga · Apartemen, malam
 > Waktu 06:12 · Eskalasi tertinggi: Curiga · Tertangkap 0× · Dilumpuhkan 1 · Tewas 0
-> Bayaran Rp 12.000.000 · Bonus amplop +Rp 3.000.000 · Potongan −Rp 600.000
-> **Diterima Rp 14.400.000**
+> Bayaran $4.000 · Bonus amplop +$1.000 · Potongan −$200
+> **Diterima $4.800**
 
 **Rating:**
 - **S**: eskalasi tidak pernah melewati Curiga, tidak ada korban, tidak tertangkap, semua tujuan tambahan selesai.
@@ -670,6 +671,9 @@ Contoh layar hasil:
 - **B**: polisi dipanggil, atau satu korban tewas selain target.
 - **C**: selebihnya, tetapi tujuan utama selesai dan pemain keluar.
 - **Dibatalkan**: pemain keluar sebelum tujuan utama selesai. Tidak ada bayaran.
+- **Gagal**: health 0. Kontrak diulang dari awal, tanpa bayaran.
+
+**Mata uang: dolar.** Di MVP bayaran tampil di layar hasil sebagai skor. Mulai Phase 5 uang dipakai untuk membeli perlengkapan dan intel (Bagian 12).
 
 **Bayaran:** bayaran dasar × faktor rating (S 1,25 · A 1,0 · B 0,8 · C 0,6), ditambah bonus tujuan tambahan dan uang tunai yang ditemukan, dikurangi potongan:
 - tiap NPC dilumpuhkan selain target −5%
@@ -682,7 +686,8 @@ Rating tidak mengutamakan kecepatan. Pemain yang pelan dan bersih mendapat nilai
 
 ## 12. OPERATOR & PROGRESSION [USULAN, Phase 5]
 
-- **Uang** dipakai membeli dan meningkatkan perlengkapan: lockpick lebih cepat, sepatu lebih senyap, senter dengan baterai lebih awet, penyadap, kamera, racun, seragam penyamaran.
+- **Uang** (dolar) dipakai membeli dan meningkatkan perlengkapan: lockpick lebih cepat, sepatu lebih senyap, penyadap, kamera, racun, seragam penyamaran.
+- **Intel** dibeli sebelum kontrak (10.3). Pilihannya: bayar untuk informasi dan menerima bayaran bersih lebih kecil, atau masuk tanpa informasi.
 - **Reputasi** naik dari rating. Reputasi membuka klien dan kontrak yang lebih sulit dan lebih mahal.
 - **Daftar kontrak:** beberapa kontrak tersedia sekaligus dengan kondisi berbeda. Kontrak yang gagal atau dibatalkan bisa diambil lagi.
 - **Spesialisasi operator** (setelah ada beberapa kontrak): misalnya lebih senyap, lebih cepat membuka kunci, atau lebih kuat melumpuhkan. Perbedaannya harus terasa sebagai gaya bermain, bukan syarat untuk menang.
@@ -697,11 +702,10 @@ Rating tidak mengutamakan kecepatan. Pemain yang pelan dan bersih mendapat nilai
 | Health dan stamina | Kiri atas |
 | Objektif kontrak | Tengah atas |
 | **Tingkat eskalasi** (baru) | Tengah atas, di bawah objektif: ikon dan nama tingkat, warna makin merah, hitungan mundur polisi |
-| **Baterai senter** (baru) | Busur di sekeliling tombol SENTER (kanan atas sudah dipakai tombol fullscreen) |
 | Fixed joystick | Kiri bawah |
 | Area "melihat sekitar" | Separuh kanan layar, di luar tombol |
 | Indikator arah ancaman | Panah merah di samping karakter, menunjuk ke NPC yang sedang melihat pemain |
-| Action buttons | Kanan bawah: AKSI, JONGKOK, SENTER, LEMPAR, dan HABISI kontekstual |
+| Action buttons | Kanan bawah: JONGKOK, SENTER, LEMPAR selalu tampil. AKSI dan HABISI hanya muncul saat ada objek atau NPC dalam jangkauan |
 | Quick slot | Sisi kanan |
 | Ikon di atas NPC | "?" kuning, "!" merah, "?" abu-abu (5.5), ditambah ikon telepon dengan bar progres saat menelepon |
 
@@ -715,7 +719,7 @@ Tombol diskalakan dari sudut layar masing-masing, sehingga posisinya tetap menem
 | Quick slot | ±65 × 65 px |
 | Teks HUD | 14–19 px |
 
-Tambahan HUD Phase 3 (eskalasi, baterai, HABISI, ikon telepon) dibuat sebagai mockup v5 sebelum diimplementasikan. Layar briefing dan layar hasil juga dibuat sebagai mockup dulu.
+Tambahan HUD Phase 3 (eskalasi, AKSI yang muncul dan hilang, HABISI, ikon telepon) dibuat sebagai mockup v5 sebelum diimplementasikan. Layar briefing dan layar hasil juga dibuat sebagai mockup dulu.
 
 ---
 
@@ -872,13 +876,13 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
     - Uji otomatis jadi 53 pemeriksaan (ditambah: lemari bergoyang lalu diam, vignette, sembunyi di kolong ranjang).
 - Ditunda: environmental detection, penjaga yang mengenali umpan berulang, tipe musuh lain, kaleng/radio sebagai barang lempar.
 
-**Arah baru (v2.0).** Phase 1–2 menghasilkan inti stealth (cahaya, suara, penjaga, sembunyi, botol). Mulai Phase 3 game diarahkan ke kontrak. Rencana Phase 3 lama (survival: baterai, looting, item medis) dilebur ke fase di bawah.
+**Arah baru (v2.0).** Phase 1–2 menghasilkan inti stealth (cahaya, suara, penjaga, sembunyi, botol). Mulai Phase 3 game diarahkan ke kontrak. Rencana Phase 3 lama (survival: baterai, looting, item medis) dilebur ke fase di bawah, tanpa baterai.
 
 **Phase 3 — Kontrak pertama (vertical slice)**, di apartemen yang sudah ada (10.5). Tiap sub-fase satu PR, dengan mockup lebih dulu untuk perubahan visual.
 - **3A: Lampu dan listrik.** Lampu ruangan sebagai sumber cahaya (fog dan deteksi), saklar, sekring, kondisi malam listrik nyala/mati. Pengukuran performa di HP.
 - **3B: Penghuni, eskalasi, polisi.** NPC sipil dengan rutinitas, teriak dan lapor, telepon dan kotak telepon, tingkat eskalasi di HUD, polisi datang dan berpatroli. Deteksi lingkungan dasar (lampu, pintu).
 - **3C: Serangan senyap dan tubuh.** Lumpuhkan dan habisi, gagal kalau ketahuan, seret, sembunyikan di lemari dan kolong ranjang, tubuh ditemukan.
-- **3D: Kontrak.** Briefing, flashdisk dan amplop, menggeledah, baterai, perban, lockpick pintu utama, dua titik keluar, layar hasil dengan rating dan bayaran.
+- **3D: Kontrak.** Briefing, flashdisk dan amplop, menggeledah, perban, lockpick pintu utama, dua titik keluar, gagal dan ulang dari awal (checkpoint dihapus), layar hasil dengan rating dan bayaran dalam dolar.
 - **Sisipan: audio dasar** (langkah, pintu, botol, telepon, sirene). Bisa dikerjakan di sela fase mana pun.
 - Setelah 3D: playtest penuh di HP. Kalau kontrak pertama belum menyenangkan, perbaiki dulu sebelum menambah konten.
 
@@ -912,8 +916,8 @@ Konten:
 - Cahaya: senter, lampu ruangan, saklar, sekring.
 - Deteksi visual, suara, dan lingkungan. Eskalasi sampai polisi.
 - Bersembunyi (lemari, ranjang, balik barang), botol, serangan senyap, tubuh.
-- Menggeledah, baterai, perban, lockpick.
-- Health, aturan tertangkap, checkpoint.
+- Menggeledah, perban, lockpick.
+- Health dan aturan tertangkap. Health 0 = kontrak diulang dari awal.
 - 2 titik keluar. Layar hasil dengan rating dan bayaran.
 
 Skenario: operator masuk lewat pintu servis apartemen pada malam hari. Penghuni sedang menonton TV di ruang tamu yang terang, dan satpam berpatroli. Flashdisk ada di salah satu dari tiga tempat. Operator memilih: menunggu penghuni pergi tidur, mematikan sekring, atau melumpuhkan penghuni sebelum sempat menelepon. Setelah flashdisk didapat, ia keluar lewat pintu servis, atau lewat pintu utama dengan kunci atau lockpick.
@@ -927,13 +931,16 @@ Jika kontrak ini sudah menyenangkan, barulah diperluas.
 | No | Pertanyaan | Keputusan | Alasan |
 |---|---|---|---|
 | 1 | Apakah pemain boleh melawan musuh? | **Serangan senyap dari belakang: melumpuhkan dan membunuh.** Tidak ada adu tembak. Membunuh selain target memotong bayaran besar (v2.0, mengganti "tidak ada combat") | Kontrak eliminasi membutuhkannya. Syarat "dari belakang, tanpa disadari" menjaga stealth sebagai inti |
-| 2 | Konsekuensi saat tertangkap? | **Health berkurang + kesempatan kabur. Health 0 → checkpoint terakhir.** Polisi tidak menggagalkan kontrak, hanya membuat tujuan dan jalan keluar jauh lebih sulit | Kontrak 6–15 menit tidak diulang dari awal, dan situasi buruk tetap bisa dimainkan |
+| 2 | Konsekuensi saat tertangkap? | **Health berkurang + kesempatan kabur. Health 0 → kontrak gagal dan diulang dari awal** (v2.0, tanpa checkpoint). Polisi tidak menggagalkan kontrak, hanya membuat tujuan dan jalan keluar jauh lebih sulit | Cocok untuk operator bayaran. Kontrak awal dibuat pendek (5–8 menit) dan intel tersimpan, jadi mengulang tidak terlalu berat |
 | 3 | Bentuk layout? | **Lokasi dirancang tangan, dengan kondisi yang berubah** (Bagian 10.0) | Stealth butuh garis pandang dan rute yang dirancang manual |
 | 4 | Mode permainan? | **Single player saja** | Co-op memengaruhi hampir semua sistem dan melipatgandakan biaya |
 | 5 | Perilaku kamera? | **Fixed top-down 90°, tidak berputar, + look-ahead halus.** Zoom dinamis sebagai polish | Pemain bisa mengingat layout. Sesuai referensi Bullet Echo |
 | 6 | Struktur game? | **Kontrak dari klien** dengan loop: terima kontrak → masuk → tentukan pendekatan → menyusup → tujuan → perubahan situasi → keluar → hasil (v2.0) | Memberi alasan untuk masuk dan alasan untuk berhati-hati |
 | 7 | Penyamaran? | **Masuk, tapi nanti** (Phase 5), setelah siang hari berjalan | Sangat berguna untuk siang hari, tapi butuh aset dan aturan tambahan |
 | 8 | Kontrak pertama? | **Curi barang** di apartemen (10.5) | Memakai sistem yang sudah ada paling banyak, dan tidak butuh NPC target dengan jadwal |
+| 9 | Tombol AKSI? | **Hanya muncul saat ada objek interaksi dalam jangkauan**, di posisi tetap | Layar lebih bersih, dan tombol yang muncul menjadi tanda bahwa ada yang bisa dilakukan |
+| 10 | Baterai senter? | **Tidak ada di MVP.** Senter tetap | Senter sudah punya harga (terlihat). Baterai hanya menambah tekanan waktu kedua |
+| 11 | Mata uang? | **Dolar.** Di MVP tampil sebagai skor di layar hasil, dipakai mulai Phase 5 | Memberi bobot pada potongan dan bonus, lalu menjadi dasar progression |
 
 **Visi akhir:** DARK TRACE harus membuat pemain merasa selalu satu langkah dari bahaya, karena setiap suara, cahaya, pintu, dan keputusan bisa mengubah situasi di lokasi itu.
 
@@ -952,13 +959,15 @@ Sudah terjawab:
 - Penyamaran: nanti. ✔
 - Polisi: tidak menggagalkan kontrak. ✔
 - Kontrak pertama: curi barang. ✔
+- Health 0: kontrak diulang dari awal. ✔
+- Tombol AKSI hanya muncul dekat objek. ✔
+- Baterai: tidak ada di MVP. ✔
+- Mata uang: dolar, tampil di layar hasil. ✔
+- Kontrak awal 5–8 menit, intel tersimpan saat mengulang. ✔
 - Lokasi: dirancang tangan dengan kondisi berubah. ✔
 
 Masih terbuka:
-1. **Health 0 di kontrak:** tetap kembali ke checkpoint (keputusan 2), atau kontrak gagal dan bisa diulang? Checkpoint lebih ramah di HP, tapi terasa kurang cocok untuk operator bayaran.
-2. **Tombol serangan:** AKSI = LUMPUHKAN plus tombol kecil HABISI (5.8), atau satu tombol dengan pilihan lain? Perlu mockup.
-3. **Baterai:** setuju dengan aturan di Bagian 8 (meredup, tidak mati total)?
-4. **Nama dan cerita:** siapa operatornya, siapa yang memberi kontrak (perantara tetap atau klien berbeda-beda), dan kota fiksinya.
-5. **Mata uang dan angka bayaran:** Rupiah fiksi seperti contoh di Bagian 11, atau mata uang lain?
-6. **Jumlah NPC per lokasi:** 6–8 masih perlu dibuktikan di HP (Bagian 15.4).
-7. **Aset baru:** NPC sipil, polisi, telepon, sekring, saklar, flashdisk, tubuh tergeletak. Semuanya lewat alur aset AI yang sama (15.5).
+1. **Tombol serangan:** AKSI = LUMPUHKAN plus tombol kecil HABISI (5.8), atau satu tombol dengan pilihan lain? Perlu mockup.
+2. **Nama dan cerita:** siapa operatornya, siapa yang memberi kontrak (perantara tetap atau klien berbeda-beda), dan kota fiksinya. Belum dibuat, cukup sebelum Phase 4.
+3. **Jumlah NPC per lokasi:** 6–8 masih perlu dibuktikan di HP (Bagian 15.4).
+4. **Aset baru:** NPC sipil, polisi, telepon, sekring, saklar, flashdisk, tubuh tergeletak. Semuanya lewat alur aset AI yang sama (15.5).
