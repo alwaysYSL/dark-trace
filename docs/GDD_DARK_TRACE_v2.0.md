@@ -194,14 +194,14 @@ Sampai Phase 2 seluruh lokasi gelap dan satu-satunya cahaya adalah dua senter. D
 
 | Kondisi | Cahaya | Akibat untuk stealth |
 |---|---|---|
-| Malam, listrik nyala | Sebagian ruangan berlampu (ruang tamu, dapur, koridor), kamar gelap | Gelap dan terang bercampur. Pemain merencanakan rute lewat ruangan gelap |
+| Malam, listrik nyala | Sebagian ruangan berlampu (ruang tamu dan dapur di apartemen), kamar dan koridor gelap | Gelap dan terang bercampur. Pemain merencanakan rute lewat ruangan gelap |
 | Malam, listrik mati | Semua gelap, hanya senter | Seperti Phase 2. Penghuni dan satpam memakai senter |
 | Siang (Phase 4) | Ruangan berjendela terang, ruangan tanpa jendela redup | Gelap jarang. Stealth bergantung pada garis pandang, penghalang, jadwal NPC, dan zona terlarang |
 
 **Lampu ruangan.**
 - Tiap ruangan berlampu punya satu saklar di dekat pintunya. Lampu menerangi seluruh ruangan itu (terhalang dinding, tidak tembus pintu).
 - Di area terang, pemain dianggap "terlihat jelas": penjaga di kerucut pandangnya melihat pemain sampai 400 u dengan laju meter 70/detik (sama dengan kondisi senter pemain menyala, Bagian 5.1 A). Jongkok di balik barang tetap menyembunyikan (5.4).
-- Lampu tidak membuka peta (Explored), sama seperti senter penjaga. Area terang yang ada di garis pandang pemain menjadi Visible.
+- Bagian ruangan terang yang ada di garis pandang pemain menjadi Visible, dan diingat sebagai Explored (pemain benar-benar melihatnya). Diubah saat 3A: sebelumnya ditulis lampu tidak membuka peta.
 - Lampu digambar dengan cara yang sama dengan senter (masker cahaya + cahaya hangat lembut), lebih rata dan lebih pucat.
 
 **Saklar dan sekring** (alat pemain):
@@ -648,7 +648,7 @@ Lokasi luar ruangan butuh aset baru (aspal, rumput, pagar, mobil) dan aturan cah
 - **Tujuan utama:** curi flashdisk berisi bukti dari apartemen milik orang kepercayaan pejabat itu. Flashdisk ada di 1 dari 3 titik (laci meja kerja, kotak di gudang, tas di kamar tidur), memakai sistem titik acak kunci 2C.
 - **Tujuan tambahan:** ambil amplop uang (bonus), dan selesaikan tanpa polisi dipanggil.
 - **NPC:** 1 satpam (penjaga Phase 2) dan 1 penghuni dengan rutinitas: ruang tamu (TV), dapur, kamar tidur. Penghuni punya HP yang ditaruh di meja saat menonton TV. Telepon rumah ada di ruang tamu, kotak telepon di laundry.
-- **Kondisi:** malam listrik nyala (ruang tamu, dapur, koridor berlampu), atau malam listrik mati. Sekring di laundry.
+- **Kondisi:** malam listrik nyala (ruang tamu dan dapur berlampu), atau malam listrik mati. Sekring di laundry. Koridor sengaja dibiarkan gelap: koridor adalah jalur utama dan rute satpam, jadi kalau terang hampir tidak ada jalan aman dari titik masuk.
 - **Masuk:** pintu servis di ujung selatan koridor (titik awal sekarang).
 - **Keluar:** pintu servis, atau pintu utama di utara. Pintu utama terkunci; kuncinya ada di laci penghuni, atau dibuka dengan lockpick (tahan 4 detik, berbunyi). Ini mengganti objektif kunci dan pintu 2C.
 - **Lemari, ranjang, dan botol** tetap.
@@ -880,6 +880,14 @@ Buktikan dulu bahwa core gameplay menyenangkan sebelum membuat campaign.
 
 **Phase 3 — Kontrak pertama (vertical slice)**, di apartemen yang sudah ada (10.5). Tiap sub-fase satu PR, dengan mockup lebih dulu untuk perubahan visual.
 - **3A: Lampu dan listrik.** Lampu ruangan sebagai sumber cahaya (fog dan deteksi), saklar, sekring, kondisi malam listrik nyala/mati. Pengukuran performa di HP.
+  - Status 3A:
+    - ✔ Ruang tamu dan dapur berlampu (`src/lights.ts`, data di `level.ts`). Di ruangan terang pemain terlihat dari 400 u di kerucut pandang penjaga (laju 70/detik), cahaya senter pemain di dinding tidak lagi dicurigai, dan penjaga di ruangan terang tampil penuh, bukan siluet.
+    - ✔ Saklar di samping pintu (AKSI: MATIKAN / NYALAKAN, klik 1 C). Penjaga yang melihat ruangan yang seharusnya terang kini gelap menjadi curiga, berjalan ke saklar, dan menyalakannya lagi.
+    - ✔ Sekring di laundry (AKSI: SEKRING / NYALAKAN). Semua lampu padam, penjaga langsung pergi ke panel dan menyalakannya lagi (±8 detik dari ruang tamu di uji).
+    - ✔ Kondisi listrik padam lewat URL `?listrik=mati` sampai layar briefing dibuat di 3D.
+    - ✔ Tombol AKSI hanya muncul saat ada objek dalam jangkauan (fade 0,15 detik), dan hanya digambar ulang saat labelnya berubah.
+    - ✔ Uji otomatis jadi 64 pemeriksaan (ditambah: terlihat di ruangan terang, penjaga terang, AKSI tersembunyi, saklar, penjaga menyalakan lampu, sekring dan perbaikannya, listrik padam). Waktu JS per frame naik ±0,1 ms.
+    - Belum: penghuni juga bereaksi terhadap lampu (3B), eskalasi saat umpan yang sama dipakai dua kali (3B).
 - **3B: Penghuni, eskalasi, polisi.** NPC sipil dengan rutinitas, teriak dan lapor, telepon dan kotak telepon, tingkat eskalasi di HUD, polisi datang dan berpatroli. Deteksi lingkungan dasar (lampu, pintu).
 - **3C: Serangan senyap dan tubuh.** Lumpuhkan dan habisi, gagal kalau ketahuan, seret, sembunyikan di lemari dan kolong ranjang, tubuh ditemukan.
 - **3D: Kontrak.** Briefing, flashdisk dan amplop, menggeledah, perban, lockpick pintu utama, dua titik keluar, gagal dan ulang dari awal (checkpoint dihapus), layar hasil dengan rating dan bayaran dalam dolar.

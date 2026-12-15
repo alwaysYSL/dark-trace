@@ -21,6 +21,7 @@ Game mobile top-down tactical stealth berbasis kontrak. Single player, landscape
 | `docs/GDD_DARK_TRACE_v2.0.md` | Game Design Document |
 | `docs/ASSET_PROMPTS_v1.md` | Prompt Nano Banana 3 untuk semua aset gambar |
 | `docs/ASSET_PROMPTS_RIG_v1.md` | Prompt untuk rig karakter: pose netral, layer decomposition, kaki, barang yang dipegang |
+| `docs/ASSET_PROMPTS_PHASE3_v1.md` | Prompt aset Phase 3: penghuni, polisi, tubuh, telepon, barang kontrak, perabot yang digeledah |
 | `docs/mockups/` | Mockup visual (v1, v2, v3) dan contact sheet aset |
 | `docs/playtest/` | Screenshot dari playtest otomatis |
 | `assets/raw/` | Gambar asli dari Google Flow (2048×2048), tidak ikut di-build |

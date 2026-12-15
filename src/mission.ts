@@ -5,6 +5,7 @@ import * as Phaser from 'phaser';
 import { bottleSpots, exitDoor, keySpots, props, rooms, type Prop, type Rect } from './level';
 import type { Vec } from './nav';
 import { castRay, nearbySegments, type Seg } from './visibility';
+import type { LightTarget } from './lights';
 
 export const INTERACT_REACH = 40;       // player centre to the item / the wardrobe's front point (~0.6 C)
 export const THROW_MAX = 384;           // 6 C (GDD 6.1)
@@ -20,7 +21,8 @@ export type Target =
   | { kind: 'bottle'; i: number }
   | { kind: 'key' }
   | { kind: 'hide'; w: HideSpot }
-  | { kind: 'door' };
+  | { kind: 'door' }
+  | LightTarget;
 
 type Flight = { x0: number; y0: number; x1: number; y1: number; t: number; T: number; H: number; spin: number; wall: boolean; w: number; h: number };
 
@@ -96,8 +98,8 @@ export class Mission {
 
   doorCentre(): Vec { return { x: exitDoor.x + exitDoor.w / 2, y: exitDoor.y + exitDoor.h }; }
 
-  /** What the player could interact with from (x, y), nearest first. */
-  nearest(x: number, y: number, bottlesHeld: number): Target | null {
+  /** What the player could interact with from (x, y), nearest first. `extra`: other things in reach (switches). */
+  nearest(x: number, y: number, bottlesHeld: number, extra: { t: Target; x: number; y: number }[] = []): Target | null {
     let best: Target | null = null, bd = Infinity;
     const consider = (t: Target, px: number, py: number, reach: number) => {
       const d = Math.hypot(px - x, py - y);
@@ -106,6 +108,7 @@ export class Mission {
     if (!this.key.taken) consider({ kind: 'key' }, this.key.x, this.key.y, INTERACT_REACH);
     if (bottlesHeld < MAX_BOTTLES) this.bottles.forEach((b, i) => { if (!b.taken) consider({ kind: 'bottle', i }, b.x, b.y, INTERACT_REACH); });
     for (const w of this.hideSpots) consider({ kind: 'hide', w }, w.front.x, w.front.y, INTERACT_REACH);
+    for (const e of extra) consider(e.t, e.x, e.y, INTERACT_REACH);
     const dc = this.doorCentre();
     consider({ kind: 'door' }, dc.x, dc.y, DOOR_REACH);
     return best;

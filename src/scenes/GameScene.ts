@@ -6,8 +6,9 @@ import { Guard, GUARD, type Senses } from '../guard';
 import { NavGrid, type Vec } from '../nav';
 import { CharacterRig, THROW_RELEASE } from '../rig';
 import { setTextColor } from '../text';
+import { FIX_TIME, Lights, PANEL_NOISE, SWITCH_NOISE } from '../lights';
 import { Mission, MAX_BOTTLES, THROW_MAX, type HideSpot, type Target } from '../mission';
-import { bounds, floorNoise, floorTile, keySpots, playerStart, props, rooms, RUG_NOISE, walls, type Prop, type Rect } from '../level';
+import { bounds, floorNoise, floorTile, fusePanel, keySpots, playerStart, props, rooms, RUG_NOISE, walls, type Prop, type Rect } from '../level';
 import {
   angleDiff, circlePolygon, conePolygon, hasLineOfSight, pointInPolygon, segmentHitsRect, segmentsFromRects, type Seg,
 } from '../visibility';
@@ -86,6 +87,10 @@ const KEY_THROW = 260;                // keyboard (T): throw this far along the 
 const WOBBLE = { wardrobe: 0.035, bed: 0.012, freq: 3.5, decay: 0.2, time: 0.8 };
 const OBJ_KEY = 'Cari kunci pintu keluar  0 / 1';
 const OBJ_EXIT = 'Keluar lewat pintu utama (ujung utara koridor)';
+// Phase 3A (GDD 3.6): lit rooms. A little dimmer than the flashlight beam, with a pale warm wash.
+const LAMP_BRIGHTNESS = 0.88;
+const WARM_LAMP = 0.05, WARM_LAMP_CORE = 0.05;
+const NOTICE_ROOM = 450;              // the guard notices a dark room it can see the middle of from this far
 const FOG_SCALE = 0.5;
 const EXPLORED_REVEAL = 0.5;          // how much an explored area is uncovered (0..1)
 
@@ -130,6 +135,10 @@ export class GameScene extends Phaser.Scene {
   private guardPoly: number[] = [];
   private lastGuardLight = { x: NaN, y: NaN, face: NaN, pursuit: false };
   private lastLight = { x: NaN, y: NaN, face: NaN, on: true };
+  private lamps!: Lights;
+  private lampG!: Phaser.GameObjects.Graphics;
+  private lampLight!: Phaser.GameObjects.RenderTexture;
+  private lastLamps = -1;
   private peek = { x: 0, y: 0 };
   private camTarget = { x: playerStart.x, y: playerStart.y };
   private guardLit = 0;                  // 0 = dark silhouette, 1 = fully in the player's light
@@ -212,6 +221,9 @@ export class GameScene extends Phaser.Scene {
     this.mission = new Mission(this, this.segs, { item: D.item, flight: D.flight, highlight: D.highlight, door: D.door }, keyIndex);
     Object.assign(controls, { bottles: 0, hasKey: false, hidden: false, won: null, objective: OBJ_KEY, interact: false, throwNow: false });
     this.checkpoint.items = this.mission.snapshot();
+    // room lamps (GDD 3.6). Contract condition for now from the URL: ?listrik=mati is a blackout. Tests: window.__mains.
+    const mains = (window as { __mains?: boolean }).__mains ?? new URLSearchParams(window.location.search).get('listrik') !== 'mati';
+    this.lamps = new Lights(this, { item: D.item, highlight: D.highlight }, mains);
 
     // walls
     const wg = this.add.graphics().setDepth(D.wall);
@@ -230,6 +242,8 @@ export class GameScene extends Phaser.Scene {
     this.explored = setupRT(this.make.renderTexture({ width: fw, height: fh }, false)).setAlpha(EXPLORED_REVEAL);
     this.light = setupRT(this.make.renderTexture({ width: fw, height: fh }, false));
     this.guardLight = setupRT(this.make.renderTexture({ width: fw, height: fh }, false));
+    this.lampG = this.make.graphics({}, false);
+    this.lampLight = setupRT(this.make.renderTexture({ width: fw, height: fh }, false)).setAlpha(LAMP_BRIGHTNESS);
     this.fog = setupRT(this.add.renderTexture(0, 0, fw, fh)).setDepth(D.fog);
     if (this.renderer.type === Phaser.WEBGL) {
       this.fog.enableFilters();
@@ -322,6 +336,7 @@ export class GameScene extends Phaser.Scene {
     this.updateWobbles(dt);
     this.updateMission(dt);
     this.updateGuard(dt);
+    this.updateLamps();
     this.separatePlayerFromGuard();
     this.updateLightAndFog();
     this.updateDetection(dt);
@@ -438,6 +453,7 @@ export class GameScene extends Phaser.Scene {
       lightSamples: this.lightSamples, immune: p.immune > 0,
       inPlayerBeam: this.conePoly.length > 0 && pointInPolygon(this.conePoly, g.x, g.y),
       concealedFrom: (gx, gy) => this.concealedFrom(gx, gy),
+      playerLit: !controls.hidden && this.lamps.litAt(p.x, p.y),
       hidden: controls.hidden,
     };
     const ev = g.update(dt, senses);
@@ -477,6 +493,7 @@ export class GameScene extends Phaser.Scene {
     this.noiseRings = [];
     p.gait = newGait();
     this.guard.reset();
+    this.lamps.reset();
     this.ghost.t = 0; this.ghost.seen = false;
     this.footprints = [];
     controls.health = 100;
@@ -491,10 +508,10 @@ export class GameScene extends Phaser.Scene {
    */
   private updateMission(dt: number) {
     const p = this.player, m = this.mission;
-    this.target = controls.hidden ? null : m.nearest(p.x, p.y, controls.bottles);
+    this.target = controls.hidden ? null : m.nearest(p.x, p.y, controls.bottles, this.lamps.targets());
     const t = this.target;
     controls.interactLabel = controls.hidden ? 'KELUAR'
-      : !t ? '' : t.kind === 'hide' ? 'SEMBUNYI' : t.kind === 'door' ? 'KABUR' : 'AMBIL';
+      : !t ? '' : t.kind === 'switch' || t.kind === 'panel' ? this.lamps.label(t) : t.kind === 'hide' ? 'SEMBUNYI' : t.kind === 'door' ? 'KABUR' : 'AMBIL';
     if (controls.interact) {
       controls.interact = false;
       if (controls.hidden) this.leaveHiding();
@@ -509,6 +526,14 @@ export class GameScene extends Phaser.Scene {
         m.take(t);
         controls.bottles = Math.min(MAX_BOTTLES, controls.bottles + 1);
         this.say('Botol kaca +1');
+      } else if (t?.kind === 'switch') {
+        const l = this.lamps.lamps[t.i];
+        this.lamps.setLamp(t.i, !l.on);
+        this.makeNoise(l.sw.x, l.sw.y, SWITCH_NOISE.range, SWITCH_NOISE.amount);
+      } else if (t?.kind === 'panel') {
+        this.lamps.setCut(!this.lamps.cut);
+        this.makeNoise(fusePanel.x, fusePanel.y, PANEL_NOISE.range, PANEL_NOISE.amount);
+        this.say(this.lamps.cut ? 'Listrik dimatikan' : 'Listrik dinyalakan lagi');
       } else if (t?.kind === 'hide') this.enterHiding(t.w);
       else if (t?.kind === 'door') {
         if (controls.hasKey) controls.won = { time: this.clock, caught: this.caughtCount };
@@ -542,6 +567,7 @@ export class GameScene extends Phaser.Scene {
       if (this.throwT >= 1) { this.throwT = -1; this.throwTo = null; }
     }
     m.update(dt, (x, y) => this.makeNoise(x, y, BREAK_NOISE.range * this.floorNoiseAt(x, y), BREAK_NOISE.amount));
+    this.lamps.draw(t && (t.kind === 'switch' || t.kind === 'panel') ? t : null);
     m.draw(this.target, this.hiddenIn, (x, y) => this.inLight(x, y), this.clock,
       aimTo ? { from: { x: p.x, y: p.y }, to: aimTo } : null);
   }
@@ -583,6 +609,36 @@ export class GameScene extends Phaser.Scene {
       for (const im of o.imgs) im.setRotation(o.base + a);
     }
     this.wobbles = this.wobbles.filter((o) => o.t < WOBBLE.time);
+  }
+
+  /**
+   * The guard and the lamps (GDD 3.6, 5.1 C): a lamp that should be on but is off, in a room the guard can
+   * see, makes it suspicious and it goes to switch the lamp back on. A pulled fuse darkens everything at
+   * once, so it is noticed anywhere: the guard goes to the panel. A busy guard (chasing, searching) does it later.
+   */
+  private updateLamps() {
+    const L = this.lamps, g = this.guard;
+    if (g.busyWithChore || g.frozen) return;
+    if (L.mains && L.cut && !L.pending.has('panel')) {
+      const ok = g.doChore(fusePanel.stand, fusePanel, FIX_TIME.panel,
+        () => { L.setCut(false); L.pending.delete('panel'); }, () => L.pending.delete('panel'));
+      if (ok) { L.pending.add('panel'); this.say('Listrik padam. Penjaga memeriksa sekring.'); }
+      return;
+    }
+    L.lamps.forEach((l, i) => {
+      if (!L.wrong(i) || L.pending.has(i) || !this.guardSeesRoom(l.rect)) return;
+      const ok = g.doChore(l.stand, l.sw, FIX_TIME.switch,
+        () => { L.setLamp(i, true); L.pending.delete(i); }, () => L.pending.delete(i));
+      if (ok) { L.pending.add(i); this.say('Penjaga melihat lampu mati'); }
+    });
+  }
+
+  /** The guard is in the room, or sees its middle in its view cone. */
+  private guardSeesRoom(r: Rect) {
+    const g = this.guard, cx = r.x + r.w / 2, cy = r.y + r.h / 2;
+    if (g.x >= r.x && g.x <= r.x + r.w && g.y >= r.y && g.y <= r.y + r.h) return true;
+    const d = Math.hypot(cx - g.x, cy - g.y);
+    return d < NOTICE_ROOM && Math.abs(angleDiff(Math.atan2(cy - g.y, cx - g.x), g.face)) < GUARD.viewHalf && hasLineOfSight(this.segs, g.x, g.y, cx, cy);
   }
 
   /** Footstep loudness factor of the floor under (x, y): rugs and carpet are quieter, tiles louder. */
@@ -637,7 +693,8 @@ export class GameScene extends Phaser.Scene {
   private updateLightAndFog() {
     const p = this.player, g = this.guard, on = controls.flashlight, last = this.lastLight, lg = this.lastGuardLight;
     const pursuit = g.state === 'pursuit';
-    const playerChanged = !(Math.abs(p.x - last.x) < 0.3 && Math.abs(p.y - last.y) < 0.3 && Math.abs(p.face - last.face) < 0.004 && on === last.on);
+    const playerChanged = this.lamps.version !== this.lastLamps ||
+      !(Math.abs(p.x - last.x) < 0.3 && Math.abs(p.y - last.y) < 0.3 && Math.abs(p.face - last.face) < 0.004 && on === last.on);
     const guardChanged = playerChanged || !(Math.abs(g.x - lg.x) < 0.3 && Math.abs(g.y - lg.y) < 0.3 && Math.abs(g.face - lg.face) < 0.004) || pursuit !== lg.pursuit;
     if (!guardChanged) return;
 
@@ -645,14 +702,23 @@ export class GameScene extends Phaser.Scene {
       Object.assign(last, { x: p.x, y: p.y, face: p.face, on });
       this.nearPoly = circlePolygon(this.segs, p.x, p.y, LIGHT_NEAR, 96);
       this.conePoly = on ? conePolygon(this.segs, p.x, p.y, p.face, CONE_HALF, CONE_RANGE, 80) : [];
-      this.lightSamples = this.sampleBeam(this.conePoly);
+      // the flashlight's light on walls and floor is not noticed inside a lit room
+      this.lightSamples = this.sampleBeam(this.conePoly).filter((q) => !this.lamps.litAt(q.x, q.y));
       this.nearG.clear(); this.fillPoly(this.nearG, this.nearPoly, 0xffffff, 1);
       this.coneG.clear(); this.fillPoly(this.coneG, this.conePoly, 0xffffff, 1);
       this.sightG.clear(); this.fillPoly(this.sightG, circlePolygon(this.segs, p.x, p.y, SIGHT_RANGE, 240), 0xffffff, 1);
       this.outside.clear().fill(0xffffff, 1).erase(this.sightG).render();
 
+      // lit rooms (GDD 3.6): the part the player can see is visible, and remembered as explored
+      this.lastLamps = this.lamps.version;
+      const lg = this.lampG.clear().fillStyle(0xffffff, 1);
+      for (const r of this.lamps.litRects()) lg.fillRect(r.x, r.y, r.w, r.h);
+      this.lampLight.clear().draw(lg).erase(this.outside).render();
+
       // explored memory: everything that was ever lit
-      this.explored.draw([this.nearG, this.coneG]).render();
+      this.lampLight.setAlpha(1);
+      this.explored.draw([this.nearG, this.coneG, this.lampLight]).render();
+      this.lampLight.setAlpha(LAMP_BRIGHTNESS);
 
       // light mask: near radius (dimmer) + beam (full), faded toward the end of the beam
       this.nearG.setAlpha(NEAR_BRIGHTNESS);
@@ -673,9 +739,13 @@ export class GameScene extends Phaser.Scene {
     this.fillPoly(wg, this.nearPoly, 0xffd9a0, WARM_NEAR);
     this.fillPoly(wg, this.conePoly, 0xffd9a0, WARM_BEAM);
     this.fillPoly(wg, this.guardPoly, pursuit ? 0xffb490 : 0xffd9a0, WARM_BEAM);
+    for (const r of this.lamps.litRects()) {
+      wg.fillStyle(0xffe8c8, WARM_LAMP).fillRect(r.x, r.y, r.w, r.h);
+      wg.fillStyle(0xffdcaa, WARM_LAMP_CORE).fillCircle(r.x + r.w / 2, r.y + r.h / 2, Math.min(r.w, r.h) * 0.38);
+    }
     this.warm.clear().draw(wg).erase(this.outside).render();
 
-    this.fog.clear().fill(0x05080c, 1).erase(this.explored).erase(this.light).erase(this.guardLight).render();
+    this.fog.clear().fill(0x05080c, 1).erase(this.explored).erase(this.light).erase(this.guardLight).erase(this.lampLight).render();
   }
 
   /**
@@ -696,7 +766,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private inLight(x: number, y: number) {
-    return pointInPolygon(this.nearPoly, x, y) || (this.conePoly.length > 0 && pointInPolygon(this.conePoly, x, y));
+    return this.lamps.litAt(x, y) || pointInPolygon(this.nearPoly, x, y) || (this.conePoly.length > 0 && pointInPolygon(this.conePoly, x, y));
   }
 
   private updateDetection(dt: number) {
