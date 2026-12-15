@@ -383,6 +383,38 @@ const server = http.createServer((req, res) => {
   t0 = (await state()).clock;
   for (const w0 = Date.now(); Date.now() - w0 < 150000;) { lp = await lamp(); if (!lp.cut || lp.clock - t0 > 25) break; await page.waitForTimeout(80); }
   check('... the guard walks to the panel and restores the power', !lp.cut && lp.living && lp.kitchen, { ...lp, after: +(lp.clock - t0).toFixed(1) });
+  // 28b. GDD 3.7: what the HUD says about the player's visibility, the doorway spill, the memory of lit rooms
+  const expo = () => page.evaluate(() => window.__controls.exposure);
+  await setup({ flash: false, lit: true, player: { x: 180, y: 520, face: -Math.PI / 2 }, guard: { x: 800, y: -100, face: 0 } });
+  await wait(200);
+  const e1 = await expo();
+  await page.evaluate(() => { window.__controls.flashlight = true; });
+  await wait(200);
+  const e2 = await expo();
+  await setup({ flash: false, lit: true, player: { x: 400, y: 330, face: 0 }, guard: { x: 800, y: -100, face: 0 } });
+  await wait(200);
+  const e3 = await expo();
+  check('HUD visibility: dark, flashlight, lit room', e1 === 'gelap' && e2 === 'senter' && e3 === 'terang', { e1, e2, e3 });
+  const spill = await page.evaluate(() => { const L = window.game.scene.getScene('Game').lamps; return { near: L.litAt(228, 340), far: L.litAt(208, 340) }; });
+  check('doorway spill: lit 12 u out of the living room door, not 32 u', spill.near && !spill.far, spill);
+  const seen0 = await page.evaluate(() => window.game.scene.getScene('Game').lamps.seen[0]);
+  await setup({ flash: false, lit: true, player: { x: 420, y: 640, face: 0 }, guard: { x: 800, y: -100, face: 0 } });
+  await page.evaluate(() => window.game.scene.getScene('Game').lamps.setLamp(0, false));
+  await wait(300);
+  const seen1 = await page.evaluate(() => window.game.scene.getScene('Game').lamps.seen[0]);
+  await setup({ flash: false, lit: true, player: { x: 400, y: 330, face: 0 }, guard: { x: 800, y: -100, face: 0 } });
+  await page.evaluate(() => window.game.scene.getScene('Game').lamps.setLamp(0, false));
+  await wait(300);
+  const seen2 = await page.evaluate(() => window.game.scene.getScene('Game').lamps.seen[0]);
+  check('memory of the living room: lit when seen, stays lit out of sight, dark once seen dark', seen0 === true && seen1 === true && seen2 === false, { seen0, seen1, seen2 });
+  // no switch without power
+  await page.evaluate(() => window.game.scene.getScene('Game').lamps.setCut(true));
+  await setup({ flash: false, lit: true, player: { x: 238, y: 318, face: -0.5 }, guard: { x: 800, y: -100, face: 0, frozen: true } });
+  await page.evaluate(() => { const s = window.game.scene.getScene('Game'); s.guard.frozen = true; s.lamps.setCut(true); });
+  await wait(300);
+  lp = await lamp();
+  check('fuse pulled: the switch is not offered', lp.label === '', lp);
+
   // 29. Blackout (contract condition): everything dark, nobody comes to fix it, no fuse to pull
   await setup({ flash: false, lit: false, player: { x: 650, y: -112, face: -Math.PI / 2 }, guard: { x: 470, y: 330, face: Math.PI } });
   await wait(1500);

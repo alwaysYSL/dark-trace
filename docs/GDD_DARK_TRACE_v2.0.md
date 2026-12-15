@@ -215,6 +215,36 @@ Sampai Phase 2 seluruh lokasi gelap dan satu-satunya cahaya adalah dua senter. D
 
 ---
 
+### 3.7 Matriks visual gelap dan terang (audit setelah 3A) [DIKUNCI]
+
+Perbandingan visual: `docs/playtest/28_light_audit.png` (sesudah) dan `28_light_audit_before.png` (sebelum), dibuat dengan `tools/light_audit.cjs`. "Terlihat" = berapa persen gambar lantai tembus fog (0% = hitam).
+
+| No | Area | Di layar | HUD | Penjaga melihat pemain di sini |
+|---|---|---|---|---|
+| 1 | Belum dijelajahi | Hitam (0%) | – | Menurut aturan baris lain |
+| 2 | Memori, tidak diterangi | ±40%, tint dingin kebiruan (sebelum audit 50%, tanpa tint) | – | – |
+| 3 | Radius dekat, senter mati | 86% | GELAP | Gelap: 96 u, jongkok 64 u |
+| 4 | Sorotan senter pemain di gelap | 100% dekat, ±65% di ujung, + cahaya hangat | SENTER MENYALA | 300 u. Cahayanya di dinding dan lantai dicurigai |
+| 5 | Ruangan terang, dalam garis pandang | 94% + cahaya hangat pucat | TERANG | 400 u |
+| 6 | Cahaya merembes dari pintu ruangan terang | 40 u ke ruangan sebelah, memudar dari pintu | TERANG di 20 u pertama | 400 u di 20 u pertama |
+| 7 | Ruangan terang + senter pemain | 94–100%, dengan garis tepi sorotan yang hangat | TERANG | 400 u. Cahaya senter di ruangan terang tidak dicurigai |
+| 8 | Memori ruangan yang terakhir terlihat terang | ±55% + cahaya hangat tipis. Diperbarui setiap kali ruangan itu terlihat lagi (terang atau gelap) | – | – |
+| 9 | Sorotan senter penjaga | Seperti baris 4, juga di area belum dijelajahi. Tidak masuk memori. Di ruangan terang: garis tepi sorotan + kerucut pandang (±0,9 rad, 400 u) yang samar | – | – |
+| 10 | Penjaga | Gelap: siluet biru gelap + halo. Di cahaya mana pun: penuh | – | – |
+| 11 | Bersembunyi (lemari, ranjang) | Vignette | TERSEMBUNYI | Tidak terlihat |
+
+Indikator HUD ada di bawah bar stamina: ikon mata yang makin terbuka dari GELAP ke TERANG, dengan nama tingkatnya.
+
+**Kesalahan yang ditemukan dan diperbaiki:**
+- Kilau barang di atas fog bisa terlihat menembus dinding di ruangan terang. Sekarang butuh garis pandang.
+- Saat listrik padam (kondisi atau sekring dicabut) saklar tetap ditawarkan dan hanya berbunyi klik. Sekarang tidak ditawarkan.
+
+**Masalah keterbacaan yang ditemukan dan solusinya:**
+- A. Memori ruangan terang sama dengan memori gelap → baris 8.
+- B. Pemain tidak tahu seberapa terlihat dirinya, dan batas terang di pintu tajam → indikator HUD dan cahaya merembes (baris 6). Bagian rembesan yang dihitung terang sama dengan bagian yang terlihat terang, supaya layar dan aturan tidak berbeda.
+- C. Sorotan senter hilang di ruangan terang → garis tepi sorotan dan kerucut pandang penjaga (baris 7 dan 9).
+- D. Memori belum dingin kebiruan seperti Bagian 3.4 → tint biru (baris 2). Desaturasi tidak dibuat karena butuh shader yang berat di HP.
+
 ## 4. CHARACTER MOVEMENT SYSTEM
 
 Pemain harus memiliki kontrol yang responsif dan mudah digunakan.
@@ -787,6 +817,7 @@ Baru di v2.0: sumber cahaya lokasi (lampu ruangan, saklar, sekring) di pipeline 
 - Pooling untuk objek yang sering dibuat dan dihancurkan.
 - **Banyak NPC (v2.0):** satu rig berisi ±25 gambar dan 5 pengecekan garis pandang per frame. Dengan 6–8 NPC, beban ini harus diukur di HP sejak Phase 3A. Opsi: rig ringan untuk NPC sipil, pengecekan visibilitas dibagi ke beberapa frame, NPC jauh diperbarui lebih jarang.
 - **Lampu ruangan** dihitung sekali (statis) dan hanya digambar ulang saat lampu berubah.
+- **Setelah audit 3A:** blur fog dan cahaya hangat dihitung sekali saat keduanya berubah, bukan setiap frame (filter pada objek yang tampil berjalan setiap frame). Cahaya penjaga tidak digambar ulang saat sorotannya tidak mungkin masuk area pandang pemain, dan perubahan yang hanya dari penjaga digambar ulang paling sering 30× per detik. Buffer jarak suara dipakai ulang (sebelumnya satu array 73 KB baru per langkah). Hasil headless: diam +33% FPS (10 → 13,3), frame p95 −45%; sambil memutar senter +12%.
 - Jangan memanggil `Text.setColor` atau `setText` dengan nilai yang sama setiap frame. Phaser mengunggah ulang tekstur teks setiap kali (lihat `src/text.ts`).
 
 ### 15.5 Strategi aset visual [USULAN]

@@ -47,6 +47,8 @@ export const controls = {
   hasKey: false,
   /** hiding in a wardrobe */
   hidden: false,
+  /** how visible the player is (GDD 3.7 B) */
+  exposure: 'gelap' as 'gelap' | 'senter' | 'terang' | 'sembunyi',
   objective: 'Cari kunci pintu keluar  0 / 1',
   /** set when the player got out: time in seconds, times caught */
   won: null as null | { time: number; caught: number },
