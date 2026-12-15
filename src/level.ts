@@ -149,3 +149,17 @@ export const keySpots: (Vec2 & { room: string })[] = [
 /** The main door at the north end of the corridor (drawn on the outer wall). */
 export const exitDoor: Rect = { x: 145, y: TOP - WALL / 2, w: 70, h: WALL };
 type Vec2 = { x: number; y: number };
+
+// ---- Phase 3A (GDD 3.6): room lamps, wall switches, the fuse panel ----
+/**
+ * Rooms with a ceiling lamp. `on` = its normal state at night with the power on: the resident keeps the
+ * living room and the kitchen lit. `switch` is on the wall next to the doorway (reachable from the door),
+ * `stand` is where an NPC stands to use it.
+ */
+export type Lamp = { room: string; switch: Vec2; stand: Vec2; on: boolean };
+export const lamps: Lamp[] = [
+  { room: 'living', switch: { x: 253, y: 290 }, stand: { x: 282, y: 292 }, on: true },
+  { room: 'kitchen', switch: { x: 253, y: -10 }, stand: { x: 282, y: -8 }, on: true },
+];
+/** Fuse panel on the north wall of the laundry: cuts every lamp at once. */
+export const fusePanel = { x: 650, y: -147, stand: { x: 650, y: -112 } };

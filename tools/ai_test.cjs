@@ -31,6 +31,7 @@ const server = http.createServer((req, res) => {
     const s = window.game.scene.getScene('Game'), c = window.__controls;
     c.flashlight = o.flash; c.health = 100; c.crouch = !!o.crouch; c.stamina = 100; c.exhausted = false;
     s.noiseRings = [];
+    s.lamps.setMains(!!o.lit);        // Phase 1-2 checks run in the dark (blackout: no lamps, nobody fixes them)
     if (s.hiddenIn) s.leaveHiding();
     c.bottles = o.bottles ?? 0; s.throwT = -1; c.aim.active = false; c.interact = false;
     Object.assign(s.player, o.player, { vx: 0, vy: 0, kx: 0, ky: 0, immune: 0 });
@@ -336,6 +337,57 @@ const server = http.createServer((req, res) => {
   const t22 = (await state()).clock;
   for (const w0 = Date.now(); Date.now() - w0 < 60000;) { c = await ctl(); r = await state(); if (c.health === 100 || r.clock - t22 > 4) break; await page.waitForTimeout(50); }
   check('health 0 after the key: back at the key checkpoint, key kept', c.health === 100 && c.hasKey && Math.hypot(c.px - key.x, c.py - key.y - 25) < 3, { ...c, key });
+
+  // ---- Phase 3A: lit rooms, switches, the fuse panel (GDD 3.6)
+  const lamp = () => page.evaluate(() => { const s = window.game.scene.getScene('Game'), L = s.lamps;
+    return { living: L.lit(0), kitchen: L.lit(1), cut: L.cut, state: s.guard.state, label: window.__controls.interactLabel,
+      act: +window.game.scene.getScene('UI').actBtn.alpha.toFixed(2), clock: s.clock }; });
+  // 24. Same spot as check 2 (dark, outside the beam, 150 u: not noticed), but the living room is lit
+  await setup({ flash: false, lit: true, player: { x: 440, y: 330, face: Math.PI }, guard: { x: 330, y: 430, face: 0 } });
+  r = await waitFor(['suspicious', 'investigating', 'pursuit'], 2);
+  check('lit room, outside the beam, 150 u, flashlight off: noticed', r.after !== null && r.after < 1.2, r);
+  // 25. The lit room shows the guard in full (not as a silhouette)
+  await setup({ flash: false, lit: true, player: { x: 300, y: 470, face: -Math.PI / 2 }, guard: { x: 500, y: 300, face: 0, frozen: true } });
+  await wait(600);
+  const gl = await page.evaluate(() => +window.game.scene.getScene('Game').guardLit.toFixed(2));
+  check('guard in a lit room in sight: fully lit', gl > 0.95, { guardLit: gl });
+  // 26. Nothing in reach: no AKSI button. Next to the living room switch: MATIKAN, it switches the lamp off
+  await setup({ flash: false, lit: true, player: { x: -200, y: 450, face: 0 }, guard: { x: 800, y: -100, face: 0 } });
+  await wait(400);
+  let lp = await lamp();
+  check('nothing in reach: AKSI is hidden', lp.label === '' && lp.act === 0, lp);
+  await setup({ flash: false, lit: true, player: { x: 238, y: 318, face: -0.5 }, guard: { x: 800, y: -100, face: 0 } });
+  await wait(400);
+  lp = await lamp();
+  check('next to the switch: AKSI shows MATIKAN', lp.label === 'MATIKAN' && lp.act > 0.9, lp);
+  await press();
+  lp = await lamp();
+  check('... the living room goes dark', !lp.living && lp.kitchen, lp);
+  // 27. The guard sees the dark living room: suspicious, walks to the switch and turns it back on
+  await setup({ flash: false, lit: true, player: { x: -200, y: 450, face: 0 }, guard: { x: 470, y: 330, face: Math.PI } });
+  await page.evaluate(() => window.game.scene.getScene('Game').lamps.setLamp(0, false));
+  r = await waitFor(['investigating'], 1.5);
+  check('guard sees a lamp that should be on is off: goes to check', r.after !== null, r);
+  let t0 = (await state()).clock;
+  for (const w0 = Date.now(); Date.now() - w0 < 90000;) { lp = await lamp(); if (lp.living || lp.clock - t0 > 12) break; await page.waitForTimeout(80); }
+  check('... and switches it back on', lp.living, { ...lp, after: +(lp.clock - t0).toFixed(1) });
+  // 28. Pulling the fuse: every lamp off; the guard goes to the panel and puts the power back
+  await setup({ flash: false, lit: true, player: { x: 650, y: -112, face: -Math.PI / 2 }, guard: { x: 470, y: 330, face: Math.PI } });
+  await wait(300);
+  lp = await lamp();
+  check('at the fuse panel: AKSI shows SEKRING', lp.label === 'SEKRING', lp);
+  await press();
+  await page.evaluate(() => { const s = window.game.scene.getScene('Game'); Object.assign(s.player, { x: -200, y: 450 }); });
+  lp = await lamp();
+  check('... power cut: both rooms dark', lp.cut && !lp.living && !lp.kitchen, lp);
+  t0 = (await state()).clock;
+  for (const w0 = Date.now(); Date.now() - w0 < 150000;) { lp = await lamp(); if (!lp.cut || lp.clock - t0 > 25) break; await page.waitForTimeout(80); }
+  check('... the guard walks to the panel and restores the power', !lp.cut && lp.living && lp.kitchen, { ...lp, after: +(lp.clock - t0).toFixed(1) });
+  // 29. Blackout (contract condition): everything dark, nobody comes to fix it, no fuse to pull
+  await setup({ flash: false, lit: false, player: { x: 650, y: -112, face: -Math.PI / 2 }, guard: { x: 470, y: 330, face: Math.PI } });
+  await wait(1500);
+  lp = await lamp(); r = await state();
+  check('blackout: no lamps, the guard keeps patrolling, the panel does nothing', !lp.living && !lp.kitchen && r.state === 'patrol' && lp.label === '', { ...lp, ...r });
 
   // 23. With the key at the exit: out
   await setup({ flash: true, player: { x: door.x, y: door.y + 30, face: -Math.PI / 2 }, guard: { x: 800, y: 600, face: 0 } });

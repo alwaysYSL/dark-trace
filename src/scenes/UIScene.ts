@@ -18,7 +18,8 @@ const AIM_R = 110;         // LEMPAR drag distance for the longest throw
 const TEXT = '#d8d4c8';
 const HUD = 1.25;          // HUD scale (mockup v3)
 const ICON_COL = { '?': 0xc9a14a, '!': 0xb5473f, search: 0x9a978f } as const;
-const HIDE_FADE = 0.25;    // s: the hiding vignette fades in / out
+const HIDE_FADE = 0.25;
+const ACT_FADE = 0.15;     // s: the interact button fades in when something is in reach, out when nothing is (GDD 4.3)    // s: the hiding vignette fades in / out
 
 export class UIScene extends Phaser.Scene {
   private u = 1;
@@ -50,6 +51,8 @@ export class UIScene extends Phaser.Scene {
   private seenEdge!: Phaser.GameObjects.Graphics;
   private hideVignette!: Phaser.GameObjects.Image;
   private hideK = 0;
+  private actK = 0;
+  private actShown = '';
   private fpsT = 0;                // the FPS label is refreshed twice a second (each change re-uploads its texture)
   private hud!: Phaser.GameObjects.Graphics;
   private healthLabel!: Phaser.GameObjects.Text;
@@ -76,7 +79,7 @@ export class UIScene extends Phaser.Scene {
     this.edgeIcon = this.add.graphics();
     this.edgeText = this.add.text(0, 0, '?', { fontFamily: 'sans-serif', fontStyle: '800', color: '#c9a14a' }).setOrigin(0.5).setVisible(false);
     this.message = this.add.text(0, 0, '', { fontFamily: 'sans-serif', fontStyle: 'bold', color: TEXT, stroke: '#000000', strokeThickness: 5 }).setOrigin(0.5).setAlpha(0);
-    this.hint = this.add.text(0, 0, 'Prototipe 2C · WASD · Shift: sprint · Z: pelan · C: jongkok · F: senter · E: aksi (ambil / sembunyi / kabur) · T: lempar botol ke depan', { fontFamily: 'sans-serif', color: 'rgba(216,212,200,0.55)' }).setOrigin(0, 1);
+    this.hint = this.add.text(0, 0, 'Prototipe 3A · WASD · Shift: sprint · Z: pelan · C: jongkok · F: senter · E: aksi (ambil / sembunyi / lampu / kabur) · T: lempar botol · ?listrik=mati: listrik padam', { fontFamily: 'sans-serif', color: 'rgba(216,212,200,0.55)' }).setOrigin(0, 1);
     this.fps = this.add.text(0, 0, '', { fontFamily: 'monospace', color: 'rgba(216,212,200,0.55)' }).setOrigin(1, 1);
     this.fullBtn = this.add.text(0, 0, '⛶', { fontFamily: 'sans-serif', color: TEXT }).setOrigin(1, 0).setInteractive({ useHandCursor: true });
     this.fullBtn.on(Phaser.Input.Events.GAMEOBJECT_POINTER_UP, () => this.scale.toggleFullscreen());
@@ -268,23 +271,35 @@ export class UIScene extends Phaser.Scene {
   }
 
   /** Interact and LEMPAR buttons, the aim drag, the quick slots (bottles, key). Local units, containers scaled by u. */
-  private drawActions() {
+  private drawActions(dt: number) {
     const u = this.u, { width: W } = this.scale;
     const label = controls.interactLabel, on = !!label, info = 0x5f93a8;
-    const g = this.actG.clear();
-    g.fillStyle(0x0a0a0a, 0.55).fillCircle(0, 0, ACT_R);
-    g.lineStyle(3, on ? info : 0xd8d4c8, on ? 0.95 : 0.3).strokeCircle(0, 0, ACT_R);
-    g.lineStyle(4, on ? info : 0xd8d4c8, on ? 1 : 0.35);
-    if (label === 'SEMBUNYI' || label === 'KELUAR' || label === 'KABUR') {
-      // door
-      g.strokeRect(-14, -30, 28, 38); g.lineBetween(0, -30, 0, 8);
-      g.fillStyle(on ? info : 0xd8d4c8, 1).fillRect(-6, -12, 3, 5).fillRect(3, -12, 3, 5);
-    } else {
-      // hand
-      g.beginPath(); g.moveTo(-14, -24); g.lineTo(-14, -2); g.lineTo(-10, 8); g.lineTo(10, 8); g.lineTo(14, -6); g.lineTo(14, -16); g.strokePath();
-      g.lineBetween(-5, -30, -5, -6); g.lineBetween(4, -28, 4, -6);
+    // only shown while there is something to use (GDD 4.3, decision 9); always in the same place
+    this.actK = Phaser.Math.Clamp(this.actK + (on ? 1 : -1) * (dt / ACT_FADE), 0, 1);
+    this.actBtn.setVisible(this.actK > 0).setAlpha(this.actK);
+    // drawn only when the label changes; while fading out it keeps the last one
+    if (on && label !== this.actShown) {
+      this.actShown = label;
+      const g = this.actG.clear();
+      g.fillStyle(0x0a0a0a, 0.55).fillCircle(0, 0, ACT_R);
+      g.lineStyle(3, on ? info : 0xd8d4c8, on ? 0.95 : 0.3).strokeCircle(0, 0, ACT_R);
+      g.lineStyle(4, on ? info : 0xd8d4c8, on ? 1 : 0.35);
+      if (label === 'MATIKAN' || label === 'NYALAKAN' || label === 'SEKRING') {
+        // light bulb
+        g.beginPath(); g.arc(0, -16, 12, Math.PI * 0.8, Math.PI * 2.2); g.strokePath();
+        g.lineBetween(-6, -4, 6, -4); g.lineBetween(-5, 1, 5, 1); g.lineBetween(-7, -8, -6, -4); g.lineBetween(7, -8, 6, -4);
+        if (label === 'NYALAKAN') g.fillStyle(info, 0.5).fillCircle(0, -16, 7);
+      } else if (label === 'SEMBUNYI' || label === 'KELUAR' || label === 'KABUR') {
+        // door
+        g.strokeRect(-14, -30, 28, 38); g.lineBetween(0, -30, 0, 8);
+        g.fillStyle(on ? info : 0xd8d4c8, 1).fillRect(-6, -12, 3, 5).fillRect(3, -12, 3, 5);
+      } else {
+        // hand
+        g.beginPath(); g.moveTo(-14, -24); g.lineTo(-14, -2); g.lineTo(-10, 8); g.lineTo(10, 8); g.lineTo(14, -6); g.lineTo(14, -16); g.strokePath();
+        g.lineBetween(-5, -30, -5, -6); g.lineBetween(4, -28, 4, -6);
+      }
+      setTextColor(this.actBtn.getByName('label') as Phaser.GameObjects.Text, on ? '#5f93a8' : TEXT).setText(label);
     }
-    setTextColor(this.actBtn.getByName('label') as Phaser.GameObjects.Text, on ? '#5f93a8' : TEXT).setText(label || 'AKSI').setAlpha(on ? 1 : 0.4);
 
     const has = controls.bottles > 0 && !controls.hidden, aiming = this.aimPointer !== null, sound = 0xc9a14a;
     const t = this.throwG.clear();
@@ -404,7 +419,7 @@ export class UIScene extends Phaser.Scene {
     cg.strokePath();
     (this.crouchBtn.getByName('label') as Phaser.GameObjects.Text).setAlpha(cr ? 1 : 0.5);
 
-    this.drawActions();
+    this.drawActions(dt);
 
     // pursuit: pulsing red screen edge (GDD 5.5); caught: short red flash
     const { width: W, height: H } = this.scale;

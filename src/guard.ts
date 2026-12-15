@@ -13,6 +13,7 @@ export const GUARD = {
   beamHalf: 0.3, beamRange: 340,        // the guard's flashlight: sees far only inside it
   viewHalf: 0.9,                        // view cone outside the beam
   litRange: 300,                        // ... seeing a player whose flashlight is on
+  roomLitRange: 400,                    // ... seeing a player standing in a lit room (GDD 3.6)
   darkRange: 96, darkRangeCrouch: 64,   // ... seeing a player in the dark
   closeSense: 40,                       // any direction, edge to edge: senses the player right away
   rateBeamNear: 150, rateBeamFar: 60, beamNear: 128,
@@ -44,6 +45,8 @@ export type Senses = {
   lightSamples: Vec[];
   /** the player's flashlight shines on the guard itself (from any side, at any distance the beam reaches) */
   inPlayerBeam?: boolean;
+  /** the player stands in a lit room (GDD 3.6): seen like a player with the flashlight on, from further */
+  playerLit?: boolean;
   /** hiding in a wardrobe (GDD 5.4): the guard can't see or sense the player */
   hidden?: boolean;
   /** the player can't be caught right now (just caught, or not in play) */
@@ -90,6 +93,9 @@ export class Guard {
   private stunT = 0;
   private alertT = 0;
   private walkBack = false;        // investigating: arrived, looking around
+  /** a job: walk to `at`, work there facing `look`, then `done` (switch a lamp back on, GDD 3.6) */
+  private chore: { at: Vec; look: Vec; work: number; done: () => void; cancel: () => void } | null = null;
+  private choreT = -1;             // < 0: on the way; otherwise work time left
 
   constructor(private nav: NavGrid, private segs: Seg[]) {}
 
@@ -98,6 +104,30 @@ export class Guard {
     this.gait = newGait();
     this.path = []; this.seenAgo = 99; this.stunT = 0; this.alertT = 0; this.searchQueue = []; this.glanceT = 0;
     this.chaseHidden = false;
+    this.dropChore();
+  }
+
+  /**
+   * Something is wrong that the guard can fix (a lamp that should be on, the fuse): it becomes suspicious,
+   * walks there, works for `work` s and calls `done`. Only taken while patrolling or merely suspicious;
+   * anything that changes the guard's state (seeing the player, a sound to check) calls `cancel` instead.
+   */
+  doChore(at: Vec, look: Vec, work: number, done: () => void, cancel: () => void): boolean {
+    if (this.frozen || this.chore || !(this.state === 'patrol' || this.state === 'alert' || this.state === 'suspicious')) return false;
+    this.poi = { ...at };
+    this.meter = Math.max(this.meter, GUARD.suspicious);
+    this.enter('investigating');
+    this.chore = { at: { ...at }, look: { ...look }, work, done, cancel };
+    this.choreT = -1;
+    return true;
+  }
+
+  get busyWithChore() { return !!this.chore; }
+
+  private dropChore() {
+    const c = this.chore;
+    this.chore = null;
+    c?.cancel();
   }
 
   /** The guard saw the player get into a hiding place at `at` (GDD 5.4): it goes there and pulls them out. */
@@ -127,7 +157,8 @@ export class Guard {
       rate *= 1 - (1 - G.beamEdgeMul) * e * e * (3 - 2 * e);
     } else if (ang < G.viewHalf + pad) {
       const dark = (s.crouch ? G.darkRangeCrouch : G.darkRange) + s.playerRadius;
-      if (s.flashlight && dist < G.litRange && sight()) rate = G.rateLit;
+      if (s.playerLit && dist < G.roomLitRange && sight()) rate = G.rateLit;
+      else if (s.flashlight && dist < G.litRange && sight()) rate = G.rateLit;
       else if (dist < dark && sight()) rate = G.rateDark;
     }
     if (gap <= G.closeSense && sight()) { close = true; rate = Math.max(rate, G.rateDark); }
@@ -217,6 +248,17 @@ export class Guard {
         }
         break;
       case 'investigating':
+        if (this.chore) {
+          const c = this.chore;
+          if (this.choreT < 0) {
+            want = G.speed.investigate;
+            if (this.arrived(c.at) || !this.path.length) { this.choreT = c.work; this.speed = 0; }
+          } else {
+            faceTo = Math.atan2(c.look.y - this.y, c.look.x - this.x);
+            if ((this.choreT -= dt) <= 0) { this.chore = null; c.done(); this.walkBack = true; this.startLook(1); }
+          }
+          break;
+        }
         if (this.walkBack) {
           if (!this.lookAround(dt)) this.enter(this.alertT > 0 ? 'alert' : 'patrol');
           break;
@@ -258,7 +300,7 @@ export class Guard {
     }
 
     // ---- movement along the path
-    if (this.state === 'suspicious' || (this.glanceT > 0 && (this.state === 'patrol' || this.state === 'alert'))) want = 0;
+    if ((this.chore && this.choreT >= 0) || this.state === 'suspicious' || (this.glanceT > 0 && (this.state === 'patrol' || this.state === 'alert'))) want = 0;
     this.speed += (want - this.speed) * (1 - Math.exp(-dt / 0.12));
     let step = 0;
     const node = this.path[0];
@@ -299,6 +341,7 @@ export class Guard {
         this.searchFocus = { ...at }; this.path = []; this.wait = 0;
         return;
       case 'investigating':
+        this.dropChore();
         this.poi = { ...at }; this.walkBack = false; this.wait = 0; this.goTo(this.poi);
         return;
     }
@@ -314,6 +357,7 @@ export class Guard {
 
   private enter(st: GuardState) {
     const G = GUARD, prev = this.state;
+    this.dropChore();
     this.state = st;
     this.path = []; this.repath = 0; this.wait = 0; this.walkBack = false;
     switch (st) {
